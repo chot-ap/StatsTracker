@@ -1394,6 +1394,43 @@
           </div>
         </div>
 
+        <!-- 6. チップ（ご祝儀） -->
+        <div class="bg-dark-900/70 border border-slate-700/70 rounded-xl p-3 space-y-2.5">
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+              <i data-lucide="coins" class="w-3.5 h-3.5"></i>
+              チップ（ご祝儀）
+            </span>
+            <input type="checkbox" id="rule-chip-enabled" onchange="updateRuleModalPreviews()" class="w-4 h-4 rounded accent-cyan-500 cursor-pointer">
+          </label>
+          <div id="rule-chip-options" class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">持ちチップ数</label>
+              <div class="flex items-center gap-1.5">
+                <input type="number" id="rule-starting-chips" min="0" step="1" value="20" class="w-full bg-dark-850 border border-slate-700 text-white rounded-lg px-2 py-1 text-xs font-mono font-bold text-right focus:border-brand-500">
+                <span class="text-[11px] text-slate-400 shrink-0">枚</span>
+              </div>
+              <div class="flex gap-1 mt-1">
+                <button type="button" onclick="setRuleChipPreset('starting', 10)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">10枚</button>
+                <button type="button" onclick="setRuleChipPreset('starting', 20)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">20枚</button>
+                <button type="button" onclick="setRuleChipPreset('starting', 30)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">30枚</button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">1チップのポイント</label>
+              <div class="flex items-center gap-1.5">
+                <input type="number" id="rule-chip-points" min="0" step="0.5" value="2" class="w-full bg-dark-850 border border-slate-700 text-white rounded-lg px-2 py-1 text-xs font-mono font-bold text-right focus:border-brand-500">
+                <span class="text-[11px] text-slate-400 shrink-0">pt</span>
+              </div>
+              <div class="flex gap-1 mt-1">
+                <button type="button" onclick="setRuleChipPreset('points', 1)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">1pt</button>
+                <button type="button" onclick="setRuleChipPreset('points', 2)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">2pt</button>
+                <button type="button" onclick="setRuleChipPreset('points', 5)" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">5pt</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-700/80">
           <button type="button" onclick="closeScoringRuleModal()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">
             キャンセル
@@ -1407,6 +1444,6 @@
   </div>
 
   <!-- Application Logic -->
-  <script src="./app.js?v=20261205_v5"></script>
+  <script src="./app.js?v=20261205_v6"></script>
 </body>
 </html>
