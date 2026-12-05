@@ -1150,40 +1150,169 @@ function renderSessionView() {
   renderMatchesList(session, currentMatches);
 }
 
-function renderSeatPlayerSelects(session) {
-  for (let i = 0; i < 4; i++) {
-    const select = document.getElementById(`seat-player-${i}`);
-    if (!select) continue;
-    select.innerHTML = '<option value="">(未選択)</option>';
-    state.players.forEach(p => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      if (session.playerIds && session.playerIds[i] === p.id) {
-        opt.selected = true;
+let drawerSelectedPlayerIds = [];
+let modalSelectedPlayerIds = [];
+
+function renderMultiPlayerSelector({ selectedIds, previewContainerId, listContainerId, countBadgeId, onToggleFnName }) {
+  const previewEl = document.getElementById(previewContainerId);
+  const listEl = document.getElementById(listContainerId);
+  const badgeEl = document.getElementById(countBadgeId);
+
+  const count = selectedIds.length;
+  if (badgeEl) {
+    if (count === 4) {
+      badgeEl.textContent = '4 / 4名 OK';
+      badgeEl.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono font-bold';
+    } else {
+      badgeEl.textContent = `${count} / 4名`;
+      badgeEl.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 font-mono';
+    }
+  }
+
+  // Render 4 seat preview slots
+  if (previewEl) {
+    let previewHtml = '';
+    for (let i = 0; i < 4; i++) {
+      const pid = selectedIds[i];
+      const player = pid ? state.players.find(p => p.id === pid) : null;
+      if (player) {
+        previewHtml += `
+          <button
+            type="button"
+            onclick="${onToggleFnName}('${player.id}')"
+            title="タップで解除"
+            class="bg-dark-900/90 hover:bg-slate-800 rounded-lg p-1.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[i]} border border-slate-700/80 text-left transition min-w-0 group"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[9px] font-black ${SEAT_COLORS[i]}">${SEAT_SHORT[i]}</span>
+              <span class="text-[10px] text-slate-500 group-hover:text-rose-400">×</span>
+            </div>
+            <div class="text-[11px] font-bold text-white truncate mt-0.5">${escapeHtml(player.name)}</div>
+          </button>
+        `;
+      } else {
+        previewHtml += `
+          <div class="bg-dark-900/40 rounded-lg p-1.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[i]} border border-dashed border-slate-700/60 min-w-0">
+            <div class="text-[9px] font-black ${SEAT_COLORS[i]} opacity-70">${SEAT_SHORT[i]}</div>
+            <div class="text-[11px] text-slate-500 truncate mt-0.5">未選択</div>
+          </div>
+        `;
       }
-      select.appendChild(opt);
-    });
+    }
+    previewEl.innerHTML = previewHtml;
+  }
+
+  // Render clickable player list
+  if (listEl) {
+    if (state.players.length === 0) {
+      listEl.innerHTML = '<div class="col-span-full text-center py-4 text-xs text-slate-400">登録済みプレイヤーがいません。「プレイヤー管理」から追加してください。</div>';
+      return;
+    }
+
+    const isFull = count >= 4;
+    listEl.innerHTML = state.players.map(p => {
+      const seatIdx = selectedIds.indexOf(p.id);
+      const isSelected = seatIdx !== -1;
+
+      if (isSelected) {
+        return `
+          <button
+            type="button"
+            onclick="${onToggleFnName}('${p.id}')"
+            class="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-brand-500/20 border border-brand-500/60 text-left transition active:scale-95 min-w-0"
+          >
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-4 h-4 rounded bg-brand-500 text-white flex items-center justify-center text-[10px] font-black flex-shrink-0">✓</span>
+              <span class="text-xs font-bold text-white truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+            </div>
+            <span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-dark-900/90 ${SEAT_COLORS[seatIdx]} flex-shrink-0">${SEAT_SHORT[seatIdx]}</span>
+          </button>
+        `;
+      } else {
+        return `
+          <button
+            type="button"
+            onclick="${onToggleFnName}('${p.id}')"
+            class="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-dark-900/80 border border-slate-700/70 ${isFull ? 'opacity-45 hover:opacity-70' : 'hover:border-slate-500 hover:bg-slate-800/80'} text-left transition active:scale-95 min-w-0"
+          >
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-4 h-4 rounded border border-slate-600 bg-dark-850 flex-shrink-0"></span>
+              <span class="text-xs font-medium text-slate-200 truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+            </div>
+          </button>
+        `;
+      }
+    }).join('');
   }
 }
 
-function updateSeatPlayer(seatIndex, playerId) {
+function renderSeatPlayerSelects(session) {
+  drawerSelectedPlayerIds = (session?.playerIds || []).filter(pid => pid && state.players.some(p => p.id === pid)).slice(0, 4);
+  renderDrawerPlayerSelector();
+}
+
+function renderDrawerPlayerSelector() {
+  renderMultiPlayerSelector({
+    selectedIds: drawerSelectedPlayerIds,
+    previewContainerId: 'drawer-selected-preview',
+    listContainerId: 'drawer-player-list',
+    countBadgeId: 'drawer-player-count-badge',
+    onToggleFnName: 'toggleDrawerPlayer'
+  });
+}
+
+function toggleDrawerPlayer(playerId) {
+  const idx = drawerSelectedPlayerIds.indexOf(playerId);
+  if (idx !== -1) {
+    drawerSelectedPlayerIds.splice(idx, 1);
+  } else {
+    if (drawerSelectedPlayerIds.length >= 4) {
+      showToast('参加プレイヤーは4名まで選択できます（先に選択中のプレイヤーを解除してください）', 'warning');
+      return;
+    }
+    drawerSelectedPlayerIds.push(playerId);
+  }
+  renderDrawerPlayerSelector();
+}
+
+function clearDrawerPlayerSelection() {
+  drawerSelectedPlayerIds = [];
+  renderDrawerPlayerSelector();
+}
+
+function applyDrawerPlayerSelection() {
   const session = getCurrentSession();
   if (!session) return;
-  if (!session.playerIds) session.playerIds = ['', '', '', ''];
-  session.playerIds[seatIndex] = playerId;
+
+  if (drawerSelectedPlayerIds.length < 4) {
+    showToast(`現在${drawerSelectedPlayerIds.length}名です。4名選択してください`, 'warning');
+    return;
+  }
+
+  session.playerIds = [0, 1, 2, 3].map(i => drawerSelectedPlayerIds[i] || '');
 
   claimSessionEditorLock(session);
   saveData();
   syncSingleSession(session);
   renderSessionView();
-  showToast(`席${seatIndex + 1}のプレイヤーを更新しました`, 'info');
+  lucide.createIcons();
+
+  const drawer = document.getElementById('player-select-drawer');
+  if (drawer) drawer.classList.add('hidden');
+
+  showToast('参加プレイヤー（4名）を更新しました', 'success');
 }
 
 function togglePlayerSelectSection() {
   const drawer = document.getElementById('player-select-drawer');
   if (drawer) {
+    const willOpen = drawer.classList.contains('hidden');
     drawer.classList.toggle('hidden');
+    if (willOpen) {
+      const session = getCurrentSession();
+      renderSeatPlayerSelects(session);
+      lucide.createIcons();
+    }
   }
 }
 
@@ -2264,21 +2393,39 @@ function closeSessionModal() {
 }
 
 function populateModalPlayerSelects(currentSelectedIds) {
-  for (let i = 0; i < 4; i++) {
-    const sel = document.getElementById(`modal-seat-${i}`);
-    if (!sel) continue;
-    sel.innerHTML = `<option value="">(席${i + 1}: 未選択)</option>`;
-    state.players.forEach((p, pIdx) => {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      // If currentSelectedIds has value, select it, otherwise default to pIdx if available
-      if (currentSelectedIds[i] === p.id || (!currentSelectedIds[i] && pIdx === i)) {
-        opt.selected = true;
-      }
-      sel.appendChild(opt);
-    });
+  modalSelectedPlayerIds = (currentSelectedIds || [])
+    .filter(pid => pid && state.players.some(p => p.id === pid))
+    .slice(0, 4);
+  renderModalPlayerSelector();
+}
+
+function renderModalPlayerSelector() {
+  renderMultiPlayerSelector({
+    selectedIds: modalSelectedPlayerIds,
+    previewContainerId: 'modal-selected-preview',
+    listContainerId: 'modal-player-list',
+    countBadgeId: 'modal-player-count-badge',
+    onToggleFnName: 'toggleModalPlayer'
+  });
+}
+
+function toggleModalPlayer(playerId) {
+  const idx = modalSelectedPlayerIds.indexOf(playerId);
+  if (idx !== -1) {
+    modalSelectedPlayerIds.splice(idx, 1);
+  } else {
+    if (modalSelectedPlayerIds.length >= 4) {
+      showToast('参加プレイヤーは4名まで選択できます（先に選択中のプレイヤーを解除してください）', 'warning');
+      return;
+    }
+    modalSelectedPlayerIds.push(playerId);
   }
+  renderModalPlayerSelector();
+}
+
+function clearModalPlayerSelection() {
+  modalSelectedPlayerIds = [];
+  renderModalPlayerSelector();
 }
 
 function populateModalLocationSuggestions() {
@@ -2308,12 +2455,12 @@ function handleSaveSession(e) {
   const date = document.getElementById('modal-session-date').value;
   const location = document.getElementById('modal-session-location').value.trim();
 
-  const playerIds = [
-    document.getElementById('modal-seat-0').value,
-    document.getElementById('modal-seat-1').value,
-    document.getElementById('modal-seat-2').value,
-    document.getElementById('modal-seat-3').value,
-  ];
+  if (state.players.length >= 4 && modalSelectedPlayerIds.length < 4) {
+    showToast(`現在${modalSelectedPlayerIds.length}名選択中です。参加プレイヤーを4名選択してください`, 'warning');
+    return;
+  }
+
+  const playerIds = [0, 1, 2, 3].map(i => modalSelectedPlayerIds[i] || '');
 
   let savedSession = null;
 

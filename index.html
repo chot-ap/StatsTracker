@@ -259,44 +259,37 @@
 
       <!-- Player Seat Configuration Accordion (Collapsed by default, opens if requested or players unassigned) -->
       <div id="player-select-drawer" class="hidden bg-dark-800 border border-slate-700/80 rounded-2xl p-4 space-y-3 transition-all">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <h3 class="text-sm font-bold text-white flex items-center gap-2">
             <i data-lucide="users" class="w-4 h-4 text-brand-400"></i>
-            席順（東・南・西・北）と参加プレイヤー4名
+            参加プレイヤー選択（4名）
+            <span id="drawer-player-count-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 font-mono">0 / 4名</span>
           </h3>
-          <button onclick="togglePlayerSelectSection()" class="text-xs text-slate-400 hover:text-white">閉じる</button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="clearDrawerPlayerSelection()" class="text-xs text-slate-400 hover:text-rose-300 transition">選択クリア</button>
+            <button type="button" onclick="togglePlayerSelectSection()" class="text-xs text-slate-400 hover:text-white transition">閉じる</button>
+          </div>
         </div>
-        <p class="text-xs text-slate-400">各席に入るプレイヤーを選択してください。プレイヤーが未登録の場合は「プレイヤー管理」タブから追加できます。</p>
-        
-        <div class="grid grid-cols-4 gap-1.5 sm:gap-3 pt-1">
-          <!-- Seat 1 / East -->
-          <div class="bg-dark-900/80 p-1.5 sm:p-3 rounded-xl border-l-2 sm:border-l-4 seat-east border border-slate-700/60 min-w-0">
-            <label class="block text-[10px] sm:text-xs font-semibold text-blue-400 mb-1 truncate">席1（東）</label>
-            <select id="seat-player-0" onchange="updateSeatPlayer(0, this.value)" class="w-full bg-dark-800 border border-slate-700 text-white rounded-lg p-1 sm:p-2 text-[11px] sm:text-xs focus:border-brand-500">
-              <!-- Player options -->
-            </select>
-          </div>
-          <!-- Seat 2 / South -->
-          <div class="bg-dark-900/80 p-1.5 sm:p-3 rounded-xl border-l-2 sm:border-l-4 seat-south border border-slate-700/60 min-w-0">
-            <label class="block text-[10px] sm:text-xs font-semibold text-red-400 mb-1 truncate">席2（南）</label>
-            <select id="seat-player-1" onchange="updateSeatPlayer(1, this.value)" class="w-full bg-dark-800 border border-slate-700 text-white rounded-lg p-1 sm:p-2 text-[11px] sm:text-xs focus:border-brand-500">
-              <!-- Player options -->
-            </select>
-          </div>
-          <!-- Seat 3 / West -->
-          <div class="bg-dark-900/80 p-1.5 sm:p-3 rounded-xl border-l-2 sm:border-l-4 seat-west border border-slate-700/60 min-w-0">
-            <label class="block text-[10px] sm:text-xs font-semibold text-amber-400 mb-1 truncate">席3（西）</label>
-            <select id="seat-player-2" onchange="updateSeatPlayer(2, this.value)" class="w-full bg-dark-800 border border-slate-700 text-white rounded-lg p-1 sm:p-2 text-[11px] sm:text-xs focus:border-brand-500">
-              <!-- Player options -->
-            </select>
-          </div>
-          <!-- Seat 4 / North -->
-          <div class="bg-dark-900/80 p-1.5 sm:p-3 rounded-xl border-l-2 sm:border-l-4 seat-north border border-slate-700/60 min-w-0">
-            <label class="block text-[10px] sm:text-xs font-semibold text-emerald-400 mb-1 truncate">席4（北）</label>
-            <select id="seat-player-3" onchange="updateSeatPlayer(3, this.value)" class="w-full bg-dark-800 border border-slate-700 text-white rounded-lg p-1 sm:p-2 text-[11px] sm:text-xs focus:border-brand-500">
-              <!-- Player options -->
-            </select>
-          </div>
+        <p class="text-xs text-slate-400">リストから参加する4名をタップして選択してください（選択順に 東→南→西→北 が割り当てられます）。</p>
+
+        <!-- Selected Seats Preview -->
+        <div id="drawer-selected-preview" class="grid grid-cols-4 gap-1.5 sm:gap-2">
+          <!-- Dynamically populated -->
+        </div>
+
+        <!-- Multi-select Player List -->
+        <div id="drawer-player-list" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-0.5">
+          <!-- Dynamically populated -->
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-700/60">
+          <button type="button" onclick="togglePlayerSelectSection()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">
+            キャンセル
+          </button>
+          <button type="button" id="drawer-apply-players-btn" onclick="applyDrawerPlayerSelection()" class="px-4 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold transition active:scale-95 shadow-sm flex items-center gap-1.5">
+            <i data-lucide="check" class="w-3.5 h-3.5"></i>
+            <span>この4名で決定</span>
+          </button>
         </div>
       </div>
 
@@ -970,7 +963,7 @@
   <!-- MODAL: 新規セッション作成 / 編集モーダル -->
   <!-- ========================================================================= -->
   <div id="session-modal" class="fixed inset-0 z-50 hidden bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-dark-850 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-in">
+    <div class="bg-dark-850 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-in max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-700/80 pb-3">
         <h3 id="session-modal-title" class="text-base font-bold text-white flex items-center gap-2">
           <i data-lucide="plus-circle" class="w-5 h-5 text-brand-400"></i>
@@ -1012,15 +1005,27 @@
           </div>
         </div>
 
-        <!-- 4 Initial Players -->
-        <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1">初期参加プレイヤー（4名）</label>
-          <p class="text-[11px] text-slate-400 mb-2">対局画面でもいつでも席順や参加者を変更可能です</p>
-          <div class="grid grid-cols-2 gap-2">
-            <select id="modal-seat-0" class="bg-dark-900 border border-slate-700 text-white rounded-lg p-2 text-xs focus:border-brand-500"></select>
-            <select id="modal-seat-1" class="bg-dark-900 border border-slate-700 text-white rounded-lg p-2 text-xs focus:border-brand-500"></select>
-            <select id="modal-seat-2" class="bg-dark-900 border border-slate-700 text-white rounded-lg p-2 text-xs focus:border-brand-500"></select>
-            <select id="modal-seat-3" class="bg-dark-900 border border-slate-700 text-white rounded-lg p-2 text-xs focus:border-brand-500"></select>
+        <!-- 4 Initial Players (Multi-select List) -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold text-slate-300 flex items-center gap-2">
+              <span>参加プレイヤー（4名選択）</span>
+              <span id="modal-player-count-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">0 / 4名</span>
+            </label>
+            <button type="button" onclick="clearModalPlayerSelection()" class="text-[11px] text-slate-400 hover:text-rose-300 transition">
+              選択クリア
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-400">リストから4名をタップして選択（選んだ順に 東→南→西→北）</p>
+
+          <!-- Selected Seats Preview -->
+          <div id="modal-selected-preview" class="grid grid-cols-4 gap-1.5">
+            <!-- Dynamically populated -->
+          </div>
+
+          <!-- Multi-select Player List -->
+          <div id="modal-player-list" class="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
+            <!-- Dynamically populated -->
           </div>
         </div>
 
@@ -1183,6 +1188,6 @@
   </div>
 
   <!-- Application Logic -->
-  <script src="./app.js?v=20261108_v5"></script>
+  <script src="./app.js?v=20261205_v1"></script>
 </body>
 </html>
