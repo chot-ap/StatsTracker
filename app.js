@@ -1555,7 +1555,7 @@ function createMatchCardElement(match, session) {
     if (showBonusRow) {
       const isYaki = !!record.isYakitori;
       const tobiRole = record.tobiRole || '';
-      const tobiLabel = tobiRole === 'tobi' ? '飛(-)' : tobiRole === 'tobashi' ? '飛(+)' : 'トビ';
+      const tobiLabel = tobiRole === 'tobi' ? '飛(-)' : tobiRole === 'tobashi' ? 'トバシ+' : 'トビ';
       const tobiClass = tobiRole === 'tobi'
         ? 'bg-rose-500/25 text-rose-300 border-rose-500/50 font-bold'
         : tobiRole === 'tobashi'
@@ -1578,8 +1578,9 @@ function createMatchCardElement(match, session) {
           ${rule.tobiEnabled ? `
             <button
               type="button"
+              id="tobi-btn-${match.id}-${key}"
               onclick="cycleRecordTobiRole('${match.id}', '${key}')"
-              title="トビ賞（タップで なし → 飛(-) → 飛(+) 切替）"
+              title="トビ賞（素点マイナスで自動トビ / タップで なし → 飛(-) → トバシ(+) 切替）"
               class="flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${tobiClass}"
             >${tobiLabel}</button>
           ` : ''}
@@ -1833,6 +1834,17 @@ function toggleScoreSign(matchId, playerIdentifier) {
   lucide.createIcons();
 }
 
+function syncAutoTobiFromRawScore(match, record) {
+  const rule = getScoringRuleById(match.ruleId);
+  if (!rule.tobiEnabled) return;
+  const val = parseFloat(record.rawScore);
+  if (!isNaN(val) && val < 0) {
+    record.tobiRole = 'tobi';
+  } else if (record.tobiRole === 'tobi') {
+    record.tobiRole = '';
+  }
+}
+
 function handleRawScoreInput(matchId, playerIdentifier, value) {
   const match = state.matches.find(m => m.id === matchId);
   if (!match) return;
@@ -1847,6 +1859,7 @@ function handleRawScoreInput(matchId, playerIdentifier, value) {
   if (!record) return;
 
   record.rawScore = value;
+  syncAutoTobiFromRawScore(match, record);
   calculateMatchFromRawScores(match);
 
   saveData();
@@ -1883,6 +1896,7 @@ function toggleRawScoreSign(matchId, playerIdentifier) {
     }
   }
 
+  syncAutoTobiFromRawScore(match, record);
   calculateMatchFromRawScores(match);
   saveData();
   debounceSyncMatch(match);
@@ -1963,12 +1977,13 @@ function cycleRecordTobiRole(matchId, playerIdentifier) {
   }
   if (!record) return;
 
-  // Cycle: '' -> 'tobi' (飛ばされた -) -> 'tobashi' (飛ばした +) -> ''
+  // If someone else is already 'tobi', first tap on an empty player jumps straight to 'tobashi' (トバシ+)
+  const hasOtherTobi = match.records.some(r => r !== record && r.tobiRole === 'tobi');
   if (!record.tobiRole) {
-    record.tobiRole = 'tobi';
+    record.tobiRole = hasOtherTobi ? 'tobashi' : 'tobi';
   } else if (record.tobiRole === 'tobi') {
     record.tobiRole = 'tobashi';
-  } else {
+  } else if (record.tobiRole === 'tobashi') {
     record.tobiRole = '';
   }
 
@@ -2060,11 +2075,14 @@ function getMatchValidationPillHtml(match) {
     }
 
     if (!isZero) {
+      const hasTobi = (match.records || []).some(r => r.tobiRole === 'tobi');
+      const hasTobashi = (match.records || []).some(r => r.tobiRole === 'tobashi');
       const sumStr = (sum > 0 ? '+' : '') + sum.toFixed(1);
+      const hint = (hasTobi && !hasTobashi) ? 'トバシ(+)を選択' : `pt合計: ${sumStr}`;
       return `
         <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold border border-amber-500/40">
           <i data-lucide="alert-triangle" class="w-3 h-3"></i>
-          <span>pt合計: ${sumStr} (トビ賞ペア確認)</span>
+          <span>${hint}</span>
         </div>
       `;
     }
@@ -2146,6 +2164,19 @@ function updateMatchCardUIOnly(match, session) {
         const ptColor = !hasCalc ? 'text-slate-500' : scoreNum > 0 ? 'text-emerald-400' : scoreNum < 0 ? 'text-rose-400' : 'text-slate-300';
         calcEl.textContent = !hasCalc ? '-' : `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(1)}`;
         calcEl.className = `text-[10px] sm:text-xs font-mono-score font-bold ${ptColor} ml-auto truncate`;
+      }
+
+      const tobiBtn = document.getElementById(`tobi-btn-${match.id}-${key}`);
+      if (tobiBtn) {
+        const tobiRole = record.tobiRole || '';
+        const tobiLabel = tobiRole === 'tobi' ? '飛(-)' : tobiRole === 'tobashi' ? 'トバシ+' : 'トビ';
+        const tobiClass = tobiRole === 'tobi'
+          ? 'bg-rose-500/25 text-rose-300 border-rose-500/50 font-bold'
+          : tobiRole === 'tobashi'
+            ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50 font-bold'
+            : 'bg-dark-850 text-slate-400 border-slate-700/70 hover:text-slate-200';
+        tobiBtn.textContent = tobiLabel;
+        tobiBtn.className = `flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${tobiClass}`;
       }
     }
   }
@@ -4661,17 +4692,26 @@ function calculateMatchFromRawScores(match) {
     }
   }
 
-  // Tobi bonus (トビ賞)
+  // Tobi bonus (トビ賞: 飛んだ人 -tobiPts、トバした人に +tobiPts × トビ人数分を配分)
   if (rule.tobiEnabled && rule.tobiPoints > 0) {
     const tobiPts = Number(rule.tobiPoints) || 0;
-    entries.forEach(item => {
-      if (!item.hasVal) return;
-      if (item.record.tobiRole === 'tobi') {
-        calcMap.set(item.record, calcMap.get(item.record) - tobiPts);
-      } else if (item.record.tobiRole === 'tobashi') {
-        calcMap.set(item.record, calcMap.get(item.record) + tobiPts);
-      }
+    const tobiEntries = entries.filter(e => e.hasVal && e.record.tobiRole === 'tobi');
+    const tobashiEntries = entries.filter(e => e.hasVal && e.record.tobiRole === 'tobashi');
+
+    tobiEntries.forEach(item => {
+      calcMap.set(item.record, calcMap.get(item.record) - tobiPts);
     });
+
+    if (tobashiEntries.length > 0) {
+      const totalTobiPool = (tobiEntries.length > 0 ? tobiEntries.length : tobashiEntries.length) * tobiPts;
+      const share = Math.round((totalTobiPool / tobashiEntries.length) * 10) / 10;
+      tobashiEntries.forEach((item, idx) => {
+        const add = (idx === 0)
+          ? Math.round((totalTobiPool - share * (tobashiEntries.length - 1)) * 10) / 10
+          : share;
+        calcMap.set(item.record, calcMap.get(item.record) + add);
+      });
+    }
   }
 
   // Yakitori penalty (焼き鳥)
