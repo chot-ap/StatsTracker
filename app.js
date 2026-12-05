@@ -1425,8 +1425,13 @@ function renderMatchesList(session, currentMatches) {
   }
   if (emptyState) emptyState.classList.add('hidden');
 
-  // Sort matches by roundNumber descending (newest match at the top)
-  const sortedMatches = [...currentMatches].sort((a, b) => b.roundNumber - a.roundNumber);
+  // Sort matches: newest at the top (chip settlements by createdAt/order, normal matches by roundNumber desc)
+  const sortedMatches = [...currentMatches].sort((a, b) => {
+    const tA = new Date(a.createdAt || 0).getTime();
+    const tB = new Date(b.createdAt || 0).getTime();
+    if (tB !== tA) return tB - tA;
+    return (b.roundNumber || 0) - (a.roundNumber || 0);
+  });
 
   sortedMatches.forEach((match, matchIndex) => {
     const card = createMatchCardElement(match, session);
@@ -1510,20 +1515,7 @@ function createMatchCardElement(match, session) {
     return `<option value="${r.id}" ${r.id === rule.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
   }).join('');
 
-  // Chip settlement checkbox
-  const chipToggleHtml = `
-    <label class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold cursor-pointer px-1.5 py-0.5 rounded-lg border transition select-none ${isChip ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : 'bg-dark-900 text-slate-400 border-slate-700/80 hover:text-slate-200'}">
-      <input
-        type="checkbox"
-        ${isChip ? 'checked' : ''}
-        onchange="toggleMatchChipSettlement('${match.id}', this.checked)"
-        class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded accent-cyan-500 cursor-pointer"
-      >
-      <span>チップ精算</span>
-    </label>
-  `;
-
-  // Header of match card
+  // Header of match card (normal matches do not show chip settlement checkbox)
   let html = `
     <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-700/60 pb-1.5 sm:pb-2">
       <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -1538,7 +1530,6 @@ function createMatchCardElement(match, session) {
           </span>
           <h4 class="text-xs sm:text-sm font-bold text-white">第${match.roundNumber}戦</h4>
         `}
-        ${chipToggleHtml}
         ${validationPillContainer}
       </div>
       <div class="flex items-center gap-1.5 ml-auto">
@@ -1806,7 +1797,7 @@ function addNewMatch() {
 
   claimSessionEditorLock(session);
 
-  const currentMatches = state.matches.filter(m => m.sessionId === session.id);
+  const currentMatches = state.matches.filter(m => m.sessionId === session.id && !m.isChipSettlement);
   const nextRoundNumber = currentMatches.length + 1;
   const nextRuleSel = document.getElementById('next-match-rule-select');
   const defaultRule = getDefaultScoringRule();
@@ -1852,8 +1843,67 @@ function addNewMatch() {
   showToast(`第${nextRoundNumber}戦を追加しました`, 'info');
 }
 
+function addNewChipSettlement() {
+  const session = getCurrentSession();
+  if (!session) {
+    showToast('先にセッションを作成してください', 'warning');
+    return;
+  }
+
+  const playerIds = session.playerIds || [];
+  if (playerIds.filter(Boolean).length < 4) {
+    togglePlayerSelectSection();
+    showToast('参加プレイヤー4名を選択してください', 'warning');
+    return;
+  }
+
+  claimSessionEditorLock(session);
+
+  const nextRuleSel = document.getElementById('next-match-rule-select');
+  const defaultRule = getDefaultScoringRule();
+  const selectedRuleId = (nextRuleSel && nextRuleSel.value) ? nextRuleSel.value : defaultRule.id;
+
+  const newChipPanel = {
+    id: 'm_chip_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+    sessionId: session.id,
+    roundNumber: 0,
+    inputMode: 'raw',
+    ruleId: selectedRuleId,
+    isChipSettlement: true,
+    records: playerIds.map((pid, idx) => ({
+      playerId: pid,
+      seat: idx,
+      score: '',
+      rawScore: '',
+      chips: '',
+      rank: null,
+      manualRank: false,
+      isYakitori: false,
+      tobiRole: ''
+    })),
+    createdAt: new Date().toISOString()
+  };
+
+  state.matches.push(newChipPanel);
+  saveData();
+  syncSingleMatch(newChipPanel);
+  renderSessionView();
+  lucide.createIcons();
+
+  setTimeout(() => {
+    const el = document.getElementById(`match-card-${newChipPanel.id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = el.querySelector('input[type="number"]');
+      if (firstInput) firstInput.focus();
+    }
+  }, 100);
+
+  showToast('チップ精算パネルを追加しました', 'info');
+}
+
 function deleteMatch(matchId) {
-  if (!confirm('この対局レコードを削除してもよろしいですか？')) return;
+  if (!confirm('この記録を削除してもよろしいですか？')) return;
 
   const match = state.matches.find(m => m.id === matchId);
   const sessionId = match ? match.sessionId : state.currentSessionId;
@@ -1862,9 +1912,9 @@ function deleteMatch(matchId) {
 
   state.matches = state.matches.filter(m => m.id !== matchId);
 
-  // Renumber remaining rounds in this session
+  // Renumber remaining normal rounds in this session (exclude chip settlement panels)
   const sessionMatches = state.matches
-    .filter(m => m.sessionId === sessionId)
+    .filter(m => m.sessionId === sessionId && !m.isChipSettlement)
     .sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)));
 
   sessionMatches.forEach((m, idx) => {

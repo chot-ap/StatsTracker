@@ -498,7 +498,12 @@ function renderLiveView() {
 
   const currentMatches = viewerState.matches
     .filter(m => m.sessionId === currentSession.id)
-    .sort((a, b) => b.roundNumber - a.roundNumber);
+    .sort((a, b) => {
+      const tA = new Date(a.createdAt || 0).getTime();
+      const tB = new Date(b.createdAt || 0).getTime();
+      if (tB !== tA) return tB - tA;
+      return (b.roundNumber || 0) - (a.roundNumber || 0);
+    });
 
   const normalCount = currentMatches.filter(m => !m.isChipSettlement).length;
   const chipCount = currentMatches.filter(m => m.isChipSettlement).length;
