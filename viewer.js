@@ -557,7 +557,6 @@ function renderLiveStandings(session, currentMatches) {
     const scoreColor = item.totalScore > 0 ? 'text-emerald-400' : (item.totalScore < 0 ? 'text-rose-400' : 'text-slate-300');
     const scoreFormatted = item.totalScore > 0 ? `+${item.totalScore.toFixed(1)}` : item.totalScore.toFixed(1);
     const medalColors = ['from-amber-400 to-yellow-600', 'from-slate-300 to-slate-500', 'from-amber-700 to-amber-900', 'from-slate-600 to-slate-800'];
-    const seatName = SEAT_LABELS[item.seatIndex] || `席${item.seatIndex + 1}`;
 
     return `
       <div class="bg-dark-850 border border-slate-800 rounded-2xl p-4 shadow relative overflow-hidden transition hover:border-slate-700">
@@ -566,7 +565,6 @@ function renderLiveStandings(session, currentMatches) {
             <span class="w-6 h-6 rounded-lg bg-gradient-to-br ${medalColors[rankIdx] || medalColors[3]} text-white text-xs font-black flex items-center justify-center shadow-sm">
               ${rankIdx + 1}
             </span>
-            <span class="text-xs font-semibold text-slate-400">${escapeHtml(seatName)}</span>
           </div>
           <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">
             ${item.matchCount}戦
@@ -633,12 +631,18 @@ function renderLiveMatches(session, currentMatches) {
         4: 'bg-slate-700/30 text-slate-400 border-slate-700/40'
       };
 
+      const seatIdx = parseInt(rec.seat, 10);
+      const seatBadgeHtml = (!isNaN(seatIdx) && seatIdx >= 0 && seatIdx <= 3)
+        ? `<span class="text-[10px] font-black px-1 rounded bg-slate-800 ${SEAT_COLORS[seatIdx]}">${SEAT_SHORT[seatIdx]}</span>`
+        : '';
+
       return `
         <div class="flex items-center justify-between py-1.5 px-3 rounded-xl bg-dark-900/60 border border-slate-800/40">
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2">
             <span class="w-5 h-5 rounded-md text-[11px] font-bold flex items-center justify-center border ${rankBadgeColors[rank] || 'bg-slate-800 text-slate-400 border-slate-700'}">
               ${rank}
             </span>
+            ${seatBadgeHtml}
             <span class="text-xs sm:text-sm font-semibold text-slate-200 truncate max-w-[120px] sm:max-w-none">
               ${escapeHtml(player.name)}
             </span>

@@ -263,7 +263,7 @@
           </div>
           <button onclick="togglePlayerSelectSection()" class="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1">
             <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
-            <span>席順・メンバー変更</span>
+            <span>メンバー変更</span>
           </button>
         </div>
 
@@ -286,7 +286,7 @@
             <button type="button" onclick="togglePlayerSelectSection()" class="text-xs text-slate-400 hover:text-white transition">閉じる</button>
           </div>
         </div>
-        <p class="text-xs text-slate-400">リストから参加する4名をタップして選択してください（選択順に 東→南→西→北 が割り当てられます）。</p>
+        <p class="text-xs text-slate-400">リストから参加する4名をタップして選択してください（東・南・西・北の席順は各対局ごとに設定できます）。</p>
 
         <!-- Selected Seats Preview -->
         <div id="drawer-selected-preview" class="grid grid-cols-4 gap-1.5 sm:gap-2">
@@ -1072,7 +1072,7 @@
               選択クリア
             </button>
           </div>
-          <p class="text-[11px] text-slate-400">リストから4名をタップして選択（選んだ順に 東→南→西→北）</p>
+          <p class="text-[11px] text-slate-400">リストから4名をタップして選択（席順は各対局ごとに設定できます）</p>
 
           <!-- Selected Seats Preview -->
           <div id="modal-selected-preview" class="grid grid-cols-4 gap-1.5">
@@ -1407,6 +1407,6 @@
   </div>
 
   <!-- Application Logic -->
-  <script src="./app.js?v=20261205_v2"></script>
+  <script src="./app.js?v=20261205_v3"></script>
 </body>
 </html>

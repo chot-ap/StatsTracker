@@ -1180,7 +1180,7 @@ function renderMultiPlayerSelector({ selectedIds, previewContainerId, listContai
     }
   }
 
-  // Render 4 seat preview slots
+  // Render 4 selected member preview slots (no seat label at session level)
   if (previewEl) {
     let previewHtml = '';
     for (let i = 0; i < 4; i++) {
@@ -1192,10 +1192,10 @@ function renderMultiPlayerSelector({ selectedIds, previewContainerId, listContai
             type="button"
             onclick="${onToggleFnName}('${player.id}')"
             title="タップで解除"
-            class="bg-dark-900/90 hover:bg-slate-800 rounded-lg p-1.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[i]} border border-slate-700/80 text-left transition min-w-0 group"
+            class="bg-dark-900/90 hover:bg-slate-800 rounded-lg p-1.5 border border-brand-500/40 text-left transition min-w-0 group"
           >
             <div class="flex items-center justify-between gap-1">
-              <span class="text-[9px] font-black ${SEAT_COLORS[i]}">${SEAT_SHORT[i]}</span>
+              <span class="text-[9px] font-bold text-slate-400">#${i + 1}</span>
               <span class="text-[10px] text-slate-500 group-hover:text-rose-400">×</span>
             </div>
             <div class="text-[11px] font-bold text-white truncate mt-0.5">${escapeHtml(player.name)}</div>
@@ -1203,8 +1203,8 @@ function renderMultiPlayerSelector({ selectedIds, previewContainerId, listContai
         `;
       } else {
         previewHtml += `
-          <div class="bg-dark-900/40 rounded-lg p-1.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[i]} border border-dashed border-slate-700/60 min-w-0">
-            <div class="text-[9px] font-black ${SEAT_COLORS[i]} opacity-70">${SEAT_SHORT[i]}</div>
+          <div class="bg-dark-900/40 rounded-lg p-1.5 border border-dashed border-slate-700/60 min-w-0">
+            <div class="text-[9px] font-bold text-slate-500">#${i + 1}</div>
             <div class="text-[11px] text-slate-500 truncate mt-0.5">未選択</div>
           </div>
         `;
@@ -1236,7 +1236,6 @@ function renderMultiPlayerSelector({ selectedIds, previewContainerId, listContai
               <span class="w-4 h-4 rounded bg-brand-500 text-white flex items-center justify-center text-[10px] font-black flex-shrink-0">✓</span>
               <span class="text-xs font-bold text-white truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
             </div>
-            <span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-dark-900/90 ${SEAT_COLORS[seatIdx]} flex-shrink-0">${SEAT_SHORT[seatIdx]}</span>
           </button>
         `;
       } else {
@@ -1337,9 +1336,9 @@ function renderStickySummaryCards(session, currentMatches) {
   container.innerHTML = '';
   const playerIds = session.playerIds || ['', '', '', ''];
 
-  playerIds.forEach((pid, seatIdx) => {
+  playerIds.forEach((pid, idx) => {
     const player = state.players.find(p => p.id === pid);
-    const playerName = player ? player.name : `席${seatIdx + 1}(未設定)`;
+    const playerName = player ? player.name : `プレイヤー${idx + 1}(未設定)`;
 
     // Calculate sum of scores and average rank in this session
     let totalScore = 0;
@@ -1363,14 +1362,13 @@ function renderStickySummaryCards(session, currentMatches) {
     const avgRank = matchCount > 0 ? (rankSum / matchCount).toFixed(2) : '-';
 
     const card = document.createElement('div');
-    card.className = `bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[seatIdx]} border border-slate-700/60 shadow flex flex-col justify-between min-w-0`;
+    card.className = 'bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border border-slate-700/60 shadow flex flex-col justify-between min-w-0';
 
     const scoreColor = totalScore > 0 ? 'text-emerald-400 font-bold' : totalScore < 0 ? 'text-rose-400 font-bold' : 'text-slate-300';
     const scoreSign = totalScore > 0 ? '+' : '';
 
     card.innerHTML = `
       <div class="flex items-center gap-1 mb-0.5 min-w-0">
-        <span class="text-[9px] sm:text-[10px] font-black px-1 rounded bg-slate-800 ${SEAT_COLORS[seatIdx]} flex-shrink-0">${SEAT_SHORT[seatIdx]}</span>
         <span class="text-[11px] sm:text-xs font-semibold text-slate-200 truncate" title="${escapeHtml(playerName)}">${escapeHtml(playerName)}</span>
       </div>
       <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0 sm:gap-1 mt-0.5">
@@ -1409,6 +1407,58 @@ function renderMatchesList(session, currentMatches) {
     const card = createMatchCardElement(match, session);
     container.appendChild(card);
   });
+}
+
+function getRecordSeat(record, fallbackIdx = 0) {
+  const s = parseInt(record?.seat, 10);
+  return (!isNaN(s) && s >= 0 && s <= 3) ? s : fallbackIdx;
+}
+
+function handleMatchSeatChange(matchId, playerIdentifier, newSeatStr) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const newSeat = parseInt(newSeatStr, 10);
+  if (isNaN(newSeat) || newSeat < 0 || newSeat > 3) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  // Ensure all records have valid initial seat indices before swapping
+  match.records.forEach((r, idx) => {
+    if (r.seat === undefined || r.seat === null || isNaN(parseInt(r.seat, 10))) {
+      r.seat = idx;
+    }
+  });
+
+  let targetIdx = match.records.findIndex(r => r.playerId === playerIdentifier);
+  if (targetIdx === -1 && !isNaN(parseInt(playerIdentifier, 10))) {
+    targetIdx = parseInt(playerIdentifier, 10);
+  }
+  const targetRecord = match.records[targetIdx];
+  if (!targetRecord) return;
+
+  const oldSeat = getRecordSeat(targetRecord, targetIdx);
+  if (oldSeat === newSeat) return;
+
+  // Swap seat with whoever currently holds newSeat so 東/南/西/北 never collide
+  const otherRecord = match.records.find((r, idx) => idx !== targetIdx && getRecordSeat(r, idx) === newSeat);
+  if (otherRecord) {
+    otherRecord.seat = oldSeat;
+  }
+  targetRecord.seat = newSeat;
+
+  // Re-evaluate ranks & uma (tie-breaker uses seat order: 東 < 南 < 西 < 北)
+  if (match.inputMode === 'raw') {
+    calculateMatchFromRawScores(match);
+  } else {
+    recalculateRanksForMatch(match);
+  }
+
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
 }
 
 function createMatchCardElement(match, session) {
@@ -1472,21 +1522,22 @@ function createMatchCardElement(match, session) {
   const rawPlaceholder = (rule.inputUnit === 100) ? String(Math.round((rule.startingPoints || 25000) / 100)) : String(rule.startingPoints || 25000);
   const showBonusRow = isRawMode && (rule.tobiEnabled || rule.yakitoriEnabled);
 
-  for (let seatIdx = 0; seatIdx < 4; seatIdx++) {
-    const playerId = sessionPlayers[seatIdx] || '';
+  for (let colIdx = 0; colIdx < 4; colIdx++) {
+    const playerId = sessionPlayers[colIdx] || '';
     const player = state.players.find(p => p.id === playerId);
-    const playerName = player ? player.name : `席${seatIdx + 1}(未設定)`;
-    const key = playerId || seatIdx;
+    const playerName = player ? player.name : `プレイヤー${colIdx + 1}(未設定)`;
+    const key = playerId || colIdx;
 
-    // Find record for this seat / player
+    // Find record for this player
     let record = match.records.find(r => r.playerId === playerId);
     if (!record) {
-      record = match.records[seatIdx] || { playerId: playerId, score: '', rawScore: '', rank: seatIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
+      record = match.records[colIdx] || { playerId: playerId, seat: colIdx, score: '', rawScore: '', rank: colIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
     }
 
+    const recordSeat = getRecordSeat(record, colIdx);
     const currentScore = record.score !== null && record.score !== undefined ? record.score : '';
     const currentRawScore = record.rawScore !== null && record.rawScore !== undefined ? record.rawScore : '';
-    const currentRank = record.rank || (seatIdx + 1);
+    const currentRank = record.rank || (colIdx + 1);
     const rankBadgeClass = getRankBadgeClass(currentRank);
 
     // Format calculated pt display for raw mode
@@ -1537,10 +1588,19 @@ function createMatchCardElement(match, session) {
     }
 
     html += `
-      <div class="bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[seatIdx]} border border-slate-700/60 space-y-1 sm:space-y-1.5 min-w-0">
-        <!-- Player Name (Full width) -->
+      <div class="bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[recordSeat]} border border-slate-700/60 space-y-1 sm:space-y-1.5 min-w-0">
+        <!-- Per-Match Seat Selector & Player Name -->
         <div class="flex items-center gap-1 min-w-0">
-          <span class="text-[9px] sm:text-[10px] font-black px-1 rounded bg-slate-800 ${SEAT_COLORS[seatIdx]} flex-shrink-0">${SEAT_SHORT[seatIdx]}</span>
+          <select
+            onchange="handleMatchSeatChange('${match.id}', '${key}', this.value)"
+            title="この対局での席（東=起家・同点時は上家優先）"
+            class="appearance-none text-center text-[9px] sm:text-[10px] font-black px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 ${SEAT_COLORS[recordSeat]} border border-slate-700/80 cursor-pointer focus:outline-none flex-shrink-0"
+          >
+            <option value="0" ${recordSeat === 0 ? 'selected' : ''}>東</option>
+            <option value="1" ${recordSeat === 1 ? 'selected' : ''}>南</option>
+            <option value="2" ${recordSeat === 2 ? 'selected' : ''}>西</option>
+            <option value="3" ${recordSeat === 3 ? 'selected' : ''}>北</option>
+          </select>
           <span class="text-[11px] sm:text-xs font-semibold text-slate-200 truncate" title="${escapeHtml(playerName)}">${escapeHtml(playerName)}</span>
         </div>
 
@@ -1654,6 +1714,7 @@ function addNewMatch() {
     ruleId: selectedRuleId,
     records: playerIds.map((pid, idx) => ({
       playerId: pid,
+      seat: idx,
       score: '',
       rawScore: '',
       rank: idx + 1,
@@ -1954,17 +2015,17 @@ function recalculateRanksForMatch(match) {
     const val = parseFloat(r.score);
     return {
       record: r,
-      originalIdx,
+      seatOrder: getRecordSeat(r, originalIdx),
       scoreVal: isNaN(val) ? -999999 : val
     };
   });
 
-  // Sort by score descending; if tied, retain seat order
+  // Sort by score descending; if tied, prioritize upstream seat (東=0 < 南=1 < 西=2 < 北=3)
   numericRecords.sort((a, b) => {
     if (b.scoreVal !== a.scoreVal) {
       return b.scoreVal - a.scoreVal;
     }
-    return a.originalIdx - b.originalIdx;
+    return a.seatOrder - b.seatOrder;
   });
 
   numericRecords.forEach((item, sortedIdx) => {
@@ -4506,7 +4567,7 @@ function calculateMatchFromRawScores(match) {
     const hasVal = r.rawScore !== '' && r.rawScore !== null && r.rawScore !== undefined && !isNaN(parseFloat(r.rawScore));
     return {
       record: r,
-      seatIdx: idx,
+      seatOrder: getRecordSeat(r, idx),
       hasVal,
       rawPoints: hasVal ? Math.round(parseFloat(r.rawScore) * unit) : null
     };
@@ -4518,7 +4579,7 @@ function calculateMatchFromRawScores(match) {
     return;
   }
 
-  // Determine ranks
+  // Determine ranks (tied scores prioritize upstream seat: 東=0 < 南=1 < 西=2 < 北=3)
   const hasManualRank = records.some(r => r.manualRank);
   let orderedEntries;
   if (hasManualRank) {
@@ -4526,14 +4587,14 @@ function calculateMatchFromRawScores(match) {
       const rA = parseInt(a.record.rank, 10) || 99;
       const rB = parseInt(b.record.rank, 10) || 99;
       if (rA !== rB) return rA - rB;
-      return a.seatIdx - b.seatIdx;
+      return a.seatOrder - b.seatOrder;
     });
   } else {
     orderedEntries = [...entries].sort((a, b) => {
       const vA = a.hasVal ? a.rawPoints : -99999999;
       const vB = b.hasVal ? b.rawPoints : -99999999;
       if (vB !== vA) return vB - vA;
-      return a.seatIdx - b.seatIdx;
+      return a.seatOrder - b.seatOrder;
     });
     orderedEntries.forEach((item, pos) => {
       item.record.rank = pos + 1;
