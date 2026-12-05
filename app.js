@@ -502,9 +502,10 @@ async function syncSingleMatch(match) {
     const normalizedRecords = (match.records || []).map((r, idx) => ({
       ...r,
       score: (r.score !== undefined && r.score !== null && r.score !== '') ? (parseFloat(r.score) || 0) : 0,
-      rank: parseInt(r.rank, 10) || (idx + 1),
+      rank: match.isChipSettlement ? null : (parseInt(r.rank, 10) || (idx + 1)),
       _inputMode: match.inputMode || 'direct',
-      _ruleId: match.ruleId || ''
+      _ruleId: match.ruleId || '',
+      _isChipSettlement: !!match.isChipSettlement
     }));
 
     const payload = {
@@ -730,6 +731,7 @@ async function pullLatestDataFromCloud(isManual = false) {
           || localMatch?.inputMode
           || (recs.some(r => r.rawScore !== undefined && r.rawScore !== '') ? 'raw' : 'direct');
         const inferredRuleId = recs[0]?._ruleId || localMatch?.ruleId || '';
+        const inferredChip = !!(recs[0]?._isChipSettlement ?? localMatch?.isChipSettlement);
 
         return {
           id: m.id,
@@ -737,10 +739,11 @@ async function pullLatestDataFromCloud(isManual = false) {
           roundNumber: parseInt(m.roundNumber || m.round_number, 10) || 1,
           inputMode: inferredMode,
           ruleId: inferredRuleId,
+          isChipSettlement: inferredChip,
           records: recs.map((r, idx) => ({
             ...r,
             score: (r.score !== undefined && r.score !== null && r.score !== '') ? (parseFloat(r.score) || 0) : 0,
-            rank: parseInt(r.rank, 10) || (idx + 1)
+            rank: inferredChip ? null : (parseInt(r.rank, 10) || (idx + 1))
           })),
           createdAt: m.created_at
         };
@@ -936,6 +939,7 @@ function handleRealtimeChange(payload) {
       roundNumber: newRec.round_number,
       inputMode: parsedRecs[0]?._inputMode || existingMatch?.inputMode || (parsedRecs.some(r => r.rawScore !== undefined && r.rawScore !== '') ? 'raw' : 'direct'),
       ruleId: parsedRecs[0]?._ruleId || existingMatch?.ruleId || '',
+      isChipSettlement: !!(parsedRecs[0]?._isChipSettlement ?? existingMatch?.isChipSettlement),
       records: parsedRecs,
       createdAt: newRec.created_at
     };
@@ -1158,13 +1162,17 @@ function renderSessionView() {
   }
 
   const currentMatches = state.matches.filter(m => m.sessionId === session.id);
+  const normalMatchesCount = currentMatches.filter(m => !m.isChipSettlement).length;
+  const chipMatchesCount = currentMatches.filter(m => m.isChipSettlement).length;
+  const chipSuffix = chipMatchesCount > 0 ? ` +チップ${chipMatchesCount}` : '';
+
   sessionDateBadge.textContent = session.date;
   sessionLocBadge.textContent = session.location;
-  sessionMatchBadge.textContent = `全${currentMatches.length}戦`;
+  sessionMatchBadge.textContent = `全${normalMatchesCount}戦${chipSuffix}`;
   sessionTitle.textContent = `${session.location} (${session.date})`;
 
-  document.getElementById('matches-status-pill').textContent = `${currentMatches.length} 半荘`;
-  document.getElementById('sticky-rounds-count').textContent = `（全${currentMatches.length}戦）`;
+  document.getElementById('matches-status-pill').textContent = `${normalMatchesCount} 半荘${chipSuffix}`;
+  document.getElementById('sticky-rounds-count').textContent = `（全${normalMatchesCount}戦${chipSuffix}）`;
 
   // Render Seat selects inside drawer
   renderSeatPlayerSelects(session);
@@ -1366,8 +1374,10 @@ function renderStickySummaryCards(session, currentMatches) {
         const val = parseFloat(record.score);
         if (!isNaN(val)) {
           totalScore += val;
-          rankSum += parseInt(record.rank || 0, 10);
-          matchCount++;
+          if (!m.isChipSettlement) {
+            rankSum += parseInt(record.rank || 0, 10);
+            matchCount++;
+          }
         }
       }
     });
@@ -1477,12 +1487,15 @@ function handleMatchSeatChange(matchId, playerIdentifier, newSeatStr) {
 }
 
 function createMatchCardElement(match, session) {
-  const card = document.createElement('div');
-  card.id = `match-card-${match.id}`;
-  card.className = 'bg-dark-800/95 border border-slate-700/80 rounded-xl sm:rounded-2xl p-2 sm:p-3.5 shadow-md transition space-y-2';
-
+  const isChip = !!match.isChipSettlement;
   const isRawMode = match.inputMode === 'raw';
   const rule = getScoringRuleById(match.ruleId);
+
+  const card = document.createElement('div');
+  card.id = `match-card-${match.id}`;
+  card.className = isChip
+    ? 'bg-dark-800/95 border border-cyan-500/50 rounded-xl sm:rounded-2xl p-2 sm:p-3.5 shadow-md transition space-y-2'
+    : 'bg-dark-800/95 border border-slate-700/80 rounded-xl sm:rounded-2xl p-2 sm:p-3.5 shadow-md transition space-y-2';
 
   // Validation pill container
   const validationPillContainer = `
@@ -1491,53 +1504,76 @@ function createMatchCardElement(match, session) {
     </div>
   `;
 
-  // Rule selector options (shown in raw mode)
+  // Rule selector options (shown in raw mode or chip settlement mode)
   const ruleOptionsHtml = state.scoringRules.map(r => {
     const label = r.isDefault ? `★ ${r.name}` : r.name;
     return `<option value="${r.id}" ${r.id === rule.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
   }).join('');
 
+  // Chip settlement checkbox
+  const chipToggleHtml = `
+    <label class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold cursor-pointer px-1.5 py-0.5 rounded-lg border transition select-none ${isChip ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : 'bg-dark-900 text-slate-400 border-slate-700/80 hover:text-slate-200'}">
+      <input
+        type="checkbox"
+        ${isChip ? 'checked' : ''}
+        onchange="toggleMatchChipSettlement('${match.id}', this.checked)"
+        class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded accent-cyan-500 cursor-pointer"
+      >
+      <span>チップ精算</span>
+    </label>
+  `;
+
   // Header of match card
   let html = `
     <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-700/60 pb-1.5 sm:pb-2">
       <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-        <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-slate-700 flex items-center justify-center text-[11px] sm:text-xs font-bold text-white">
-          ${match.roundNumber}
-        </span>
-        <h4 class="text-xs sm:text-sm font-bold text-white">第${match.roundNumber}戦</h4>
+        ${isChip ? `
+          <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-300">
+            <i data-lucide="coins" class="w-3.5 h-3.5"></i>
+          </span>
+          <h4 class="text-xs sm:text-sm font-bold text-cyan-300">チップ精算</h4>
+        ` : `
+          <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-slate-700 flex items-center justify-center text-[11px] sm:text-xs font-bold text-white">
+            ${match.roundNumber}
+          </span>
+          <h4 class="text-xs sm:text-sm font-bold text-white">第${match.roundNumber}戦</h4>
+        `}
+        ${chipToggleHtml}
         ${validationPillContainer}
       </div>
       <div class="flex items-center gap-1.5 ml-auto">
-        <!-- Input Mode Toggle: 素点計算 / 直接pt -->
-        <div class="inline-flex rounded-lg bg-dark-900 p-0.5 border border-slate-700/80 text-[10px] sm:text-[11px] font-bold">
-          <button type="button" onclick="toggleMatchInputMode('${match.id}', 'raw')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">素点</button>
-          <button type="button" onclick="toggleMatchInputMode('${match.id}', 'direct')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${!isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">直接pt</button>
-        </div>
-        ${isRawMode ? `
+        ${!isChip ? `
+          <!-- Input Mode Toggle: 素点計算 / 直接pt -->
+          <div class="inline-flex rounded-lg bg-dark-900 p-0.5 border border-slate-700/80 text-[10px] sm:text-[11px] font-bold">
+            <button type="button" onclick="toggleMatchInputMode('${match.id}', 'raw')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">素点</button>
+            <button type="button" onclick="toggleMatchInputMode('${match.id}', 'direct')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${!isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">直接pt</button>
+          </div>
+        ` : ''}
+        ${(isRawMode || isChip) ? `
           <select
             onchange="changeMatchRule('${match.id}', this.value)"
-            title="この半荘の点数計算パターン"
+            title="このパネルに適用する点数計算パターン"
             class="bg-dark-900 border border-slate-700 text-slate-200 text-[10px] sm:text-xs rounded-lg px-1.5 py-1 max-w-[125px] sm:max-w-[170px] focus:border-brand-500 focus:outline-none cursor-pointer"
           >
             ${ruleOptionsHtml}
           </select>
         ` : ''}
-        <button onclick="deleteMatch('${match.id}')" title="この対局を削除" class="p-1 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
+        <button onclick="deleteMatch('${match.id}')" title="この記録を削除" class="p-1 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
           <i data-lucide="trash-2" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
         </button>
       </div>
     </div>
   `;
 
-  // Grid for 4 players' score inputs & ranks (4 columns horizontally on all screens)
+  // Grid for 4 players (4 columns horizontally on all screens)
   html += `<div class="grid grid-cols-4 gap-1.5 sm:gap-2.5 pt-0.5">`;
 
   const sessionPlayers = session.playerIds || [];
   const { isZero } = calculateMatchScoreSum(match);
   const rawPlaceholder = (rule.inputUnit === 100) ? String(Math.round((rule.startingPoints || 25000) / 100)) : String(rule.startingPoints || 25000);
-  const showBonusRow = isRawMode && (rule.tobiEnabled || rule.yakitoriEnabled);
-  const showChipRow = isRawMode && !!rule.chipEnabled;
+  const showBonusRow = !isChip && isRawMode && (rule.tobiEnabled || rule.yakitoriEnabled);
   const startingChips = rule.startingChips ?? 20;
+  const chipPtsPerUnit = rule.chipPoints ?? 2;
 
   for (let colIdx = 0; colIdx < 4; colIdx++) {
     const playerId = sessionPlayers[colIdx] || '';
@@ -1548,13 +1584,64 @@ function createMatchCardElement(match, session) {
     // Find record for this player
     let record = match.records.find(r => r.playerId === playerId);
     if (!record) {
-      record = match.records[colIdx] || { playerId: playerId, seat: colIdx, score: '', rawScore: '', rank: colIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
+      record = match.records[colIdx] || { playerId: playerId, seat: colIdx, score: '', rawScore: '', chips: '', rank: colIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
     }
 
-    const recordSeat = getRecordSeat(record, colIdx);
     const currentScore = record.score !== null && record.score !== undefined ? record.score : '';
-    const currentRawScore = record.rawScore !== null && record.rawScore !== undefined ? record.rawScore : '';
     const currentChips = record.chips !== null && record.chips !== undefined ? record.chips : '';
+
+    // ------------------------------------------------------------------------
+    // CHIP SETTLEMENT PANEL (チップ精算専用パネル)
+    // ------------------------------------------------------------------------
+    if (isChip) {
+      const chipNum = parseFloat(currentChips);
+      const hasChip = currentChips !== '' && !isNaN(chipNum);
+      const chipDiff = hasChip ? Math.round((chipNum - startingChips) * 10) / 10 : 0;
+      const chipDiffText = !hasChip ? '' : `${chipDiff > 0 ? '+' : ''}${chipDiff}枚`;
+      const chipDiffColor = chipDiff > 0 ? 'text-cyan-400' : chipDiff < 0 ? 'text-rose-400' : 'text-slate-400';
+
+      const scoreNum = parseFloat(currentScore);
+      const hasCalc = currentScore !== '' && !isNaN(scoreNum);
+      const ptColor = !hasCalc ? 'text-slate-500' : scoreNum > 0 ? 'text-emerald-400' : scoreNum < 0 ? 'text-rose-400' : 'text-slate-300';
+      const ptText = !hasCalc ? '-' : `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(1)}`;
+
+      html += `
+        <div class="bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border-l-2 sm:border-l-4 border-l-cyan-400 border border-slate-700/60 space-y-1 sm:space-y-1.5 min-w-0">
+          <!-- Player Name -->
+          <div class="flex items-center justify-between gap-1 min-w-0">
+            <span class="text-[11px] sm:text-xs font-semibold text-slate-200 truncate" title="${escapeHtml(playerName)}">${escapeHtml(playerName)}</span>
+          </div>
+
+          <!-- Chip Delta & Calculated Pt -->
+          <div class="flex items-center justify-between gap-1">
+            <span id="chip-diff-${match.id}-${key}" class="text-[9px] sm:text-[10px] font-mono font-bold ${chipDiffColor} truncate">${chipDiffText || `持${startingChips}`}</span>
+            <span id="calc-score-${match.id}-${key}" class="text-[10px] sm:text-xs font-mono-score font-bold ${ptColor} ml-auto truncate">${ptText}</span>
+          </div>
+
+          <!-- Ending Chips Input -->
+          <div class="flex items-center gap-1">
+            <input
+              type="number"
+              step="1"
+              inputmode="numeric"
+              placeholder="${startingChips}"
+              value="${currentChips}"
+              oninput="handleChipInput('${match.id}', '${key}', this.value)"
+              title="終了時の手持ちチップ数（持ち${startingChips}枚 / 1枚=${chipPtsPerUnit}pt）"
+              class="w-full min-w-0 bg-dark-850 border border-slate-700/80 focus:border-cyan-400 rounded-md sm:rounded-lg py-1 px-1.5 sm:px-2 text-right text-xs sm:text-base font-mono-score font-bold text-cyan-100 focus:outline-none transition"
+            >
+            <span class="text-[10px] sm:text-xs text-slate-400 shrink-0">枚</span>
+          </div>
+        </div>
+      `;
+      continue;
+    }
+
+    // ------------------------------------------------------------------------
+    // NORMAL MATCH PANEL (通常対局パネル: チップ入力欄なし)
+    // ------------------------------------------------------------------------
+    const recordSeat = getRecordSeat(record, colIdx);
+    const currentRawScore = record.rawScore !== null && record.rawScore !== undefined ? record.rawScore : '';
     const currentRank = record.rank || (colIdx + 1);
     const rankBadgeClass = getRankBadgeClass(currentRank);
 
@@ -1602,32 +1689,6 @@ function createMatchCardElement(match, session) {
               class="flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${tobiClass}"
             >${tobiLabel}</button>
           ` : ''}
-        </div>
-      `;
-    }
-
-    let chipRowHtml = '';
-    if (showChipRow) {
-      const chipNum = parseFloat(currentChips);
-      const hasChip = currentChips !== '' && !isNaN(chipNum);
-      const chipDiff = hasChip ? Math.round((chipNum - startingChips) * 10) / 10 : 0;
-      const chipDiffText = !hasChip ? '' : `${chipDiff > 0 ? '+' : ''}${chipDiff}`;
-      const chipDiffColor = chipDiff > 0 ? 'text-cyan-400' : chipDiff < 0 ? 'text-rose-400' : 'text-slate-400';
-
-      chipRowHtml = `
-        <div class="flex items-center gap-1 pt-0.5">
-          <span class="text-[9px] sm:text-[10px] text-cyan-300/90 font-semibold shrink-0">枚</span>
-          <input
-            type="number"
-            step="1"
-            inputmode="numeric"
-            placeholder="${startingChips}"
-            value="${currentChips}"
-            oninput="handleChipInput('${match.id}', '${key}', this.value)"
-            title="終了時の手持ちチップ数（持ち${startingChips}枚 / 1枚=${rule.chipPoints ?? 2}pt）"
-            class="w-full min-w-0 bg-dark-850 border border-slate-700/80 focus:border-cyan-400 rounded-md py-0.5 px-1 text-right text-[11px] sm:text-xs font-mono-score font-bold text-cyan-100 focus:outline-none transition"
-          >
-          <span id="chip-diff-${match.id}-${key}" class="text-[9px] sm:text-[10px] font-mono font-bold ${chipDiffColor} shrink-0">${chipDiffText}</span>
         </div>
       `;
     }
@@ -1699,7 +1760,6 @@ function createMatchCardElement(match, session) {
           </button>
         </div>
         ${bonusRowHtml}
-        ${chipRowHtml}
       </div>
     `;
   }
@@ -1758,6 +1818,7 @@ function addNewMatch() {
     roundNumber: nextRoundNumber,
     inputMode: 'raw',
     ruleId: selectedRuleId,
+    isChipSettlement: false,
     records: playerIds.map((pid, idx) => ({
       playerId: pid,
       seat: idx,
@@ -1922,6 +1983,34 @@ function handleRawScoreInput(matchId, playerIdentifier, value) {
   updateMatchCardUIOnly(match, session);
 }
 
+function toggleMatchChipSettlement(matchId, isChecked) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  match.isChipSettlement = !!isChecked;
+  if (!match.ruleId) {
+    match.ruleId = getDefaultScoringRule().id;
+  }
+
+  if (match.isChipSettlement) {
+    calculateChipSettlementMatch(match);
+  } else {
+    if (match.inputMode === 'raw') {
+      calculateMatchFromRawScores(match);
+    } else {
+      recalculateRanksForMatch(match);
+    }
+  }
+
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
 function handleChipInput(matchId, playerIdentifier, value) {
   const match = state.matches.find(m => m.id === matchId);
   if (!match) return;
@@ -1936,7 +2025,9 @@ function handleChipInput(matchId, playerIdentifier, value) {
   if (!record) return;
 
   record.chips = value;
-  calculateMatchFromRawScores(match);
+  if (match.isChipSettlement) {
+    calculateChipSettlementMatch(match);
+  }
 
   saveData();
   debounceSyncMatch(match);
@@ -2009,7 +2100,9 @@ function changeMatchRule(matchId, ruleId) {
   if (session) claimSessionEditorLock(session);
 
   match.ruleId = ruleId;
-  if (match.inputMode === 'raw') {
+  if (match.isChipSettlement) {
+    calculateChipSettlementMatch(match);
+  } else if (match.inputMode === 'raw') {
     calculateMatchFromRawScores(match);
   }
 
@@ -2125,6 +2218,32 @@ function recalculateRanksForMatch(match) {
 }
 
 function getMatchValidationPillHtml(match) {
+  if (match.isChipSettlement) {
+    const chipCheck = calculateChipValidation(match);
+    if (!chipCheck.hasAnyChip) {
+      return `
+        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 text-[11px] font-semibold border border-slate-700">
+          <span>チップ未入力 (計${chipCheck.expectedChips}枚)</span>
+        </div>
+      `;
+    }
+    if (!chipCheck.isChipValid) {
+      const cSign = chipCheck.diff > 0 ? '+' : '';
+      return `
+        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400 text-[11px] font-bold border border-rose-500/40 validation-error-glow">
+          <i data-lucide="alert-circle" class="w-3 h-3"></i>
+          <span>チップ差: ${cSign}${chipCheck.diff}枚</span>
+        </div>
+      `;
+    }
+    return `
+      <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[11px] font-semibold border border-cyan-500/30">
+        <i data-lucide="check-circle" class="w-3 h-3"></i>
+        <span>チップOK (${chipCheck.expectedChips}枚 / ±0.0)</span>
+      </div>
+    `;
+  }
+
   if (match.inputMode === 'raw') {
     const rawCheck = calculateRawScoreValidation(match);
     const { sum, isZero } = calculateMatchScoreSum(match);
@@ -2218,6 +2337,7 @@ function getRankBadgeClass(rank) {
 }
 
 function updateMatchCardUIOnly(match, session) {
+  const isChip = !!match.isChipSettlement;
   const isRawMode = match.inputMode === 'raw';
 
   // Update validation pill smoothly without re-rendering the whole card or breaking input focus
@@ -2228,6 +2348,9 @@ function updateMatchCardUIOnly(match, session) {
 
   // Update rank selects & calculated score displays
   const sessionPlayers = session.playerIds || [];
+  const rule = getScoringRuleById(match.ruleId);
+  const startChips = rule.startingChips ?? 20;
+
   for (let seatIdx = 0; seatIdx < 4; seatIdx++) {
     const playerId = sessionPlayers[seatIdx] || '';
     const key = playerId || seatIdx;
@@ -2237,13 +2360,15 @@ function updateMatchCardUIOnly(match, session) {
     }
     if (!record) continue;
 
-    const rankSelect = document.getElementById(`rank-select-${match.id}-${key}`);
-    if (rankSelect) {
-      rankSelect.value = record.rank;
-      rankSelect.className = `${isRawMode ? 'w-auto' : 'w-full sm:w-auto'} appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${getRankBadgeClass(record.rank)} bg-dark-850 cursor-pointer focus:outline-none transition flex-shrink-0`;
+    if (!isChip) {
+      const rankSelect = document.getElementById(`rank-select-${match.id}-${key}`);
+      if (rankSelect) {
+        rankSelect.value = record.rank;
+        rankSelect.className = `${isRawMode ? 'w-auto' : 'w-full sm:w-auto'} appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${getRankBadgeClass(record.rank)} bg-dark-850 cursor-pointer focus:outline-none transition flex-shrink-0`;
+      }
     }
 
-    if (isRawMode) {
+    if (isRawMode || isChip) {
       const calcEl = document.getElementById(`calc-score-${match.id}-${key}`);
       if (calcEl) {
         const scoreNum = parseFloat(record.score);
@@ -2252,7 +2377,9 @@ function updateMatchCardUIOnly(match, session) {
         calcEl.textContent = !hasCalc ? '-' : `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(1)}`;
         calcEl.className = `text-[10px] sm:text-xs font-mono-score font-bold ${ptColor} ml-auto truncate`;
       }
+    }
 
+    if (!isChip && isRawMode) {
       const tobiBtn = document.getElementById(`tobi-btn-${match.id}-${key}`);
       if (tobiBtn) {
         const tobiRole = record.tobiRole || '';
@@ -2265,16 +2392,16 @@ function updateMatchCardUIOnly(match, session) {
         tobiBtn.textContent = tobiLabel;
         tobiBtn.className = `flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${tobiClass}`;
       }
+    }
 
+    if (isChip) {
       const chipDiffEl = document.getElementById(`chip-diff-${match.id}-${key}`);
       if (chipDiffEl) {
-        const rule = getScoringRuleById(match.ruleId);
-        const startChips = rule.startingChips ?? 20;
         const chipNum = parseFloat(record.chips);
         const hasChip = record.chips !== '' && record.chips !== null && record.chips !== undefined && !isNaN(chipNum);
         const diff = hasChip ? Math.round((chipNum - startChips) * 10) / 10 : 0;
-        chipDiffEl.textContent = !hasChip ? '' : `${diff > 0 ? '+' : ''}${diff}`;
-        chipDiffEl.className = `text-[9px] sm:text-[10px] font-mono font-bold ${diff > 0 ? 'text-cyan-400' : diff < 0 ? 'text-rose-400' : 'text-slate-400'} shrink-0`;
+        chipDiffEl.textContent = !hasChip ? `持${startChips}` : `${diff > 0 ? '+' : ''}${diff}枚`;
+        chipDiffEl.className = `text-[9px] sm:text-[10px] font-mono font-bold ${diff > 0 ? 'text-cyan-400' : diff < 0 ? 'text-rose-400' : 'text-slate-400'} truncate`;
       }
     }
   }
@@ -2435,6 +2562,8 @@ function setStatsDatePreset(preset) {
 
 function renderStatsTable() {
   const selectedLocations = state.statsSelectedLocations || [];
+  const modeSelect = document.getElementById('stats-mode-filter');
+  const statsMode = modeSelect ? modeSelect.value : 'combined'; // 'combined' | 'match_only' | 'chip_only'
   const fromDateInput = document.getElementById('stats-date-from');
   const toDateInput = document.getElementById('stats-date-to');
   const fromDate = fromDateInput ? fromDateInput.value : '';
@@ -2457,10 +2586,11 @@ function renderStatsTable() {
 
   // Filter matches belonging to these sessions
   const filteredMatches = state.matches.filter(m => sessionIds.has(m.sessionId));
+  const normalMatches = filteredMatches.filter(m => !m.isChipSettlement);
 
-  // Update summary counts
+  // Update summary counts (総対局数はチップ精算パネルを含まない)
   document.getElementById('stats-total-sessions').textContent = filteredSessions.length;
-  document.getElementById('stats-total-matches').textContent = filteredMatches.length;
+  document.getElementById('stats-total-matches').textContent = normalMatches.length;
   document.getElementById('stats-location-count').textContent = new Set(filteredSessions.map(s => s.location)).size;
 
   // Aggregate stats per player
@@ -2472,17 +2602,21 @@ function renderStatsTable() {
       id: p.id,
       name: p.name,
       matchCount: 0,
+      chipCount: 0,
       r1: 0,
       r2: 0,
       r3: 0,
       r4: 0,
       rankSum: 0,
+      matchScore: 0,
+      chipScore: 0,
       totalScore: 0,
     };
   });
 
   // Calculate from matches
   filteredMatches.forEach(m => {
+    const isChip = !!m.isChipSettlement;
     m.records.forEach(r => {
       if (!r.playerId) return;
       if (!playerStats[r.playerId]) {
@@ -2490,11 +2624,14 @@ function renderStatsTable() {
           id: r.playerId,
           name: `不明(${r.playerId})`,
           matchCount: 0,
+          chipCount: 0,
           r1: 0,
           r2: 0,
           r3: 0,
           r4: 0,
           rankSum: 0,
+          matchScore: 0,
+          chipScore: 0,
           totalScore: 0,
         };
       }
@@ -2503,10 +2640,16 @@ function renderStatsTable() {
       const val = parseFloat(r.score);
       const hasScore = !isNaN(val);
 
-      if (hasScore || r.rank) {
+      if (isChip) {
+        // チップ精算パネル：チップポイントのみ加算（1〜4位・対局数・平均順位には含めない）
+        if (hasScore) {
+          st.chipScore += val;
+          st.chipCount++;
+        }
+      } else if (hasScore || r.rank) {
         st.matchCount++;
         if (hasScore) {
-          st.totalScore += val;
+          st.matchScore += val;
         }
         const rank = parseInt(r.rank, 10);
         if (rank === 1) st.r1++;
@@ -2520,8 +2663,8 @@ function renderStatsTable() {
     });
   });
 
-  // Active players count (with at least 1 match)
-  const activeCount = Object.values(playerStats).filter(st => st.matchCount > 0).length;
+  // Active players count (with at least 1 match or chip entry)
+  const activeCount = Object.values(playerStats).filter(st => st.matchCount > 0 || st.chipCount > 0).length;
   document.getElementById('stats-active-players').textContent = activeCount;
 
   // Convert to array and compute rates
@@ -2533,11 +2676,24 @@ function renderStatsTable() {
     const r4Rate = count > 0 ? (st.r4 / count) * 100 : 0;
     const rentai = count > 0 ? ((st.r1 + st.r2) / count) * 100 : 0;
     const avgRank = count > 0 ? st.rankSum / count : 0;
-    const avgScore = count > 0 ? st.totalScore / count : 0;
+
+    const matchScoreRounded = Math.round(st.matchScore * 10) / 10;
+    const chipScoreRounded = Math.round(st.chipScore * 10) / 10;
+    let displayScore = matchScoreRounded + chipScoreRounded;
+    if (statsMode === 'match_only') {
+      displayScore = matchScoreRounded;
+    } else if (statsMode === 'chip_only') {
+      displayScore = chipScoreRounded;
+    }
+    displayScore = Math.round(displayScore * 10) / 10;
+
+    const avgScore = count > 0 ? displayScore / count : 0;
 
     return {
       ...st,
-      totalScore: Math.round(st.totalScore * 10) / 10,
+      matchScore: matchScoreRounded,
+      chipScore: chipScoreRounded,
+      totalScore: displayScore,
       r1Rate,
       r2Rate,
       r3Rate,
@@ -2548,15 +2704,15 @@ function renderStatsTable() {
     };
   });
 
-  // Filter out players who have never played if desired (or keep players with >0 matches first)
-  // Let's show all registered players, but players with 0 matches come at the bottom when sorting
+  // Sort players (players with 0 activity placed at bottom)
   const sortCol = state.statsSort.column;
   const sortDir = state.statsSort.direction === 'asc' ? 1 : -1;
 
   statsArray.sort((a, b) => {
-    // If one has 0 matches, rank them lower
-    if (a.matchCount === 0 && b.matchCount > 0) return 1;
-    if (b.matchCount === 0 && a.matchCount > 0) return -1;
+    const hasA = (a.matchCount > 0 || a.chipCount > 0);
+    const hasB = (b.matchCount > 0 || b.chipCount > 0);
+    if (!hasA && hasB) return 1;
+    if (!hasB && hasA) return -1;
 
     let valA = a[sortCol];
     let valB = b[sortCol];
@@ -2565,7 +2721,6 @@ function renderStatsTable() {
       return sortDir * a.name.localeCompare(b.name, 'ja');
     }
     if (sortCol === 'avgRank') {
-      // For average rank, lower number (1.00) is better
       return (valA - valB) * (state.statsSort.direction === 'asc' ? 1 : -1);
     }
 
@@ -2589,8 +2744,10 @@ function renderStatsTable() {
     tr.className = 'hover:bg-slate-800/40 transition border-b border-slate-800/60';
 
     const scoreColor = st.totalScore > 0 ? 'text-emerald-400 font-bold' : st.totalScore < 0 ? 'text-rose-400 font-bold' : 'text-slate-400';
+    const chipColor = st.chipScore > 0 ? 'text-cyan-400 font-bold' : st.chipScore < 0 ? 'text-rose-400 font-bold' : 'text-slate-400';
     const avgScoreColor = st.avgScore > 0 ? 'text-emerald-400' : st.avgScore < 0 ? 'text-rose-400' : 'text-slate-400';
     const scoreSign = st.totalScore > 0 ? '+' : '';
+    const chipSign = st.chipScore > 0 ? '+' : '';
     const avgScoreSign = st.avgScore > 0 ? '+' : '';
 
     tr.innerHTML = `
@@ -2613,6 +2770,7 @@ function renderStatsTable() {
       <td class="py-3 px-2 sm:px-3 text-right text-rose-300">
         ${st.r4} <span class="text-[10px] text-slate-400">(${st.r4Rate.toFixed(1)}%)</span>
       </td>
+      <td class="py-3 px-2 sm:px-3 text-right ${chipColor}">${chipSign}${st.chipScore.toFixed(1)}</td>
       <td class="py-3 px-2 sm:px-3 text-right text-slate-200 font-semibold">${st.rentai.toFixed(1)}%</td>
       <td class="py-3 px-3 sm:px-4 text-right ${avgScoreColor}">${st.matchCount > 0 ? avgScoreSign + st.avgScore.toFixed(2) : '-'}</td>
     `;
@@ -2635,7 +2793,7 @@ function sortStats(column) {
 }
 
 function updateSortIcons() {
-  const columns = ['name', 'matchCount', 'r1', 'r2', 'r3', 'r4', 'rentai', 'avgRank', 'totalScore', 'avgScore'];
+  const columns = ['name', 'matchCount', 'r1', 'r2', 'r3', 'r4', 'chipScore', 'rentai', 'avgRank', 'totalScore', 'avgScore'];
   columns.forEach(col => {
     const el = document.getElementById(`sort-icon-${col}`);
     if (!el) return;
@@ -4719,7 +4877,7 @@ function calculateRawScoreValidation(match) {
 
 function calculateChipValidation(match) {
   const rule = getScoringRuleById(match.ruleId);
-  if (!rule.chipEnabled) {
+  if (!match.isChipSettlement && !rule.chipEnabled) {
     return { hasAnyChip: false, isChipValid: true, diff: 0, chipSum: 0, expectedChips: 0 };
   }
   const startingChips = Number(rule.startingChips ?? 20);
@@ -4741,6 +4899,24 @@ function calculateChipValidation(match) {
   const diff = Math.round((chipSum - expectedChips) * 10) / 10;
   const isChipValid = !hasAnyChip || (filledCount === 4 && Math.abs(diff) < 0.001);
   return { hasAnyChip, isChipValid, diff, chipSum, expectedChips };
+}
+
+function calculateChipSettlementMatch(match) {
+  if (!match || !match.isChipSettlement) return;
+  const rule = getScoringRuleById(match.ruleId);
+  const startChips = Number(rule.startingChips ?? 20);
+  const chipPt = Number(rule.chipPoints ?? 2);
+
+  (match.records || []).forEach(r => {
+    r.rank = null;
+    const cVal = parseFloat(r.chips);
+    if (r.chips !== '' && r.chips !== null && r.chips !== undefined && !isNaN(cVal)) {
+      const pt = Math.round((cVal - startChips) * chipPt * 10) / 10;
+      r.score = pt.toFixed(1);
+    } else {
+      r.score = '';
+    }
+  });
 }
 
 function calculateMatchFromRawScores(match) {
@@ -4903,20 +5079,6 @@ function calculateMatchFromRawScores(match) {
         }
       }
     }
-  }
-
-  // Chip bonus (チップ: (終了時チップ数 - 持ちチップ数) × 1チップのポイント)
-  if (rule.chipEnabled && (rule.chipPoints ?? 0) > 0) {
-    const startChips = Number(rule.startingChips ?? 20);
-    const chipPt = Number(rule.chipPoints ?? 2);
-    entries.forEach(item => {
-      const cVal = parseFloat(item.record.chips);
-      if (item.record.chips !== '' && item.record.chips !== null && item.record.chips !== undefined && !isNaN(cVal)) {
-        const chipDeltaPt = (cVal - startChips) * chipPt;
-        const base = calcMap.get(item.record);
-        calcMap.set(item.record, (base === null || base === undefined ? 0 : base) + chipDeltaPt);
-      }
-    });
   }
 
   // Commit final score to each record

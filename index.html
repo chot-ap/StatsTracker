@@ -667,37 +667,50 @@
             </div>
           </div>
 
-          <!-- Location Selector (Multi-select Dropdown) -->
-          <div class="flex items-center gap-2 relative" id="stats-location-dropdown-wrapper">
-            <label class="text-xs text-slate-400 whitespace-nowrap">場所/卓:</label>
-            <div class="relative">
-              <button
-                type="button"
-                id="stats-location-dropdown-btn"
-                onclick="toggleStatsLocationDropdown(event)"
-                class="bg-dark-900 border border-slate-700 hover:border-slate-600 text-slate-200 text-xs sm:text-sm rounded-lg px-3 py-1.5 focus:outline-none focus:border-brand-500 flex items-center justify-between gap-2 min-w-[160px] sm:min-w-[200px] max-w-[260px] transition"
-              >
-                <span id="stats-location-btn-label" class="truncate">すべての場所・卓</span>
-                <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 flex-shrink-0"></i>
-              </button>
+          <!-- Filters: Mode & Location -->
+          <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            <!-- Aggregation Mode Selector -->
+            <div class="flex items-center gap-1.5">
+              <label for="stats-mode-filter" class="text-xs text-slate-400 whitespace-nowrap">集計方法:</label>
+              <select id="stats-mode-filter" onchange="renderStatsTable()" class="bg-dark-900 border border-slate-700 text-slate-200 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-brand-500 cursor-pointer">
+                <option value="combined" selected>対局成績とチップの合算</option>
+                <option value="match_only">対局成績のみ</option>
+                <option value="chip_only">チップのみ</option>
+              </select>
+            </div>
 
-              <!-- Dropdown Panel -->
-              <div
-                id="stats-location-dropdown-menu"
-                class="hidden absolute right-0 mt-1.5 w-64 bg-dark-850 border border-slate-700 rounded-xl shadow-2xl p-2 z-40 space-y-1.5"
-              >
-                <div class="flex items-center justify-between px-2 py-1 border-b border-slate-700/80 text-[11px]">
-                  <span class="text-slate-400 font-semibold">複数選択可</span>
-                  <button
-                    type="button"
-                    onclick="clearStatsLocationFilter()"
-                    class="text-brand-400 hover:text-brand-300 font-semibold"
-                  >
-                    すべて表示に戻す
-                  </button>
-                </div>
-                <div id="stats-location-checkbox-list" class="max-h-56 overflow-y-auto space-y-0.5 py-0.5">
-                  <!-- Checkboxes populated dynamically -->
+            <!-- Location Selector (Multi-select Dropdown) -->
+            <div class="flex items-center gap-2 relative" id="stats-location-dropdown-wrapper">
+              <label class="text-xs text-slate-400 whitespace-nowrap">場所/卓:</label>
+              <div class="relative">
+                <button
+                  type="button"
+                  id="stats-location-dropdown-btn"
+                  onclick="toggleStatsLocationDropdown(event)"
+                  class="bg-dark-900 border border-slate-700 hover:border-slate-600 text-slate-200 text-xs sm:text-sm rounded-lg px-3 py-1.5 focus:outline-none focus:border-brand-500 flex items-center justify-between gap-2 min-w-[160px] sm:min-w-[200px] max-w-[260px] transition"
+                >
+                  <span id="stats-location-btn-label" class="truncate">すべての場所・卓</span>
+                  <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 flex-shrink-0"></i>
+                </button>
+
+                <!-- Dropdown Panel -->
+                <div
+                  id="stats-location-dropdown-menu"
+                  class="hidden absolute right-0 mt-1.5 w-64 bg-dark-850 border border-slate-700 rounded-xl shadow-2xl p-2 z-40 space-y-1.5"
+                >
+                  <div class="flex items-center justify-between px-2 py-1 border-b border-slate-700/80 text-[11px]">
+                    <span class="text-slate-400 font-semibold">複数選択可</span>
+                    <button
+                      type="button"
+                      onclick="clearStatsLocationFilter()"
+                      class="text-brand-400 hover:text-brand-300 font-semibold"
+                    >
+                      すべて表示に戻す
+                    </button>
+                  </div>
+                  <div id="stats-location-checkbox-list" class="max-h-56 overflow-y-auto space-y-0.5 py-0.5">
+                    <!-- Checkboxes populated dynamically -->
+                  </div>
                 </div>
               </div>
             </div>
@@ -799,6 +812,9 @@
                 </th>
                 <th onclick="sortStats('r4')" class="py-3 px-2 sm:px-3 text-right cursor-pointer hover:bg-slate-800 transition text-rose-300">
                   <div class="flex items-center justify-end gap-1">4位 (率) <span id="sort-icon-r4" class="text-[10px] text-slate-500">↕</span></div>
+                </th>
+                <th onclick="sortStats('chipScore')" class="py-3 px-2 sm:px-3 text-right cursor-pointer hover:bg-slate-800 transition text-cyan-300">
+                  <div class="flex items-center justify-end gap-1">チップ <span id="sort-icon-chipScore" class="text-[10px] text-slate-500">↕</span></div>
                 </th>
                 <th onclick="sortStats('rentai')" class="py-3 px-2 sm:px-3 text-right cursor-pointer hover:bg-slate-800 transition">
                   <div class="flex items-center justify-end gap-1">連対率 <span id="sort-icon-rentai" class="text-[10px] text-slate-500">↕</span></div>
@@ -1444,6 +1460,6 @@
   </div>
 
   <!-- Application Logic -->
-  <script src="./app.js?v=20261205_v6"></script>
+  <script src="./app.js?v=20261205_v7"></script>
 </body>
 </html>

@@ -292,17 +292,19 @@ async function fetchViewerData(isManual = false) {
       } else if (!Array.isArray(recs)) {
         recs = [];
       }
+      const isChip = !!recs[0]?._isChipSettlement;
       // スコアを確実に数値型へ正規化
       recs = recs.map(r => ({
         ...r,
         score: (r.score !== undefined && r.score !== null && r.score !== '') ? (parseFloat(r.score) || 0) : 0,
-        rank: parseInt(r.manualRank || r.rank, 10) || null
+        rank: isChip ? null : (parseInt(r.rank, 10) || null)
       }));
 
       return {
         id: m.id,
         sessionId: m.session_id,
         roundNumber: parseInt(m.roundNumber || m.round_number, 10) || 1,
+        isChipSettlement: isChip,
         records: recs,
         createdAt: m.created_at
       };
@@ -498,11 +500,15 @@ function renderLiveView() {
     .filter(m => m.sessionId === currentSession.id)
     .sort((a, b) => b.roundNumber - a.roundNumber);
 
+  const normalCount = currentMatches.filter(m => !m.isChipSettlement).length;
+  const chipCount = currentMatches.filter(m => m.isChipSettlement).length;
+  const chipSuffix = chipCount > 0 ? ` +チップ${chipCount}` : '';
+
   const roundCount = document.getElementById('live-round-count');
-  if (roundCount) roundCount.textContent = currentMatches.length;
+  if (roundCount) roundCount.textContent = normalCount;
 
   const matchesCounter = document.getElementById('live-matches-counter');
-  if (matchesCounter) matchesCounter.textContent = `全${currentMatches.length}戦`;
+  if (matchesCounter) matchesCounter.textContent = `全${normalCount}戦${chipSuffix}`;
 
   // Render Standings Grid
   renderLiveStandings(currentSession, currentMatches);
@@ -527,11 +533,15 @@ function renderLiveStandings(session, currentMatches) {
         const sc = parseFloat(rec.score);
         if (!isNaN(sc)) {
           totalScore += sc;
-          matchCount++;
+          if (!m.isChipSettlement) {
+            matchCount++;
+          }
         }
-        const rank = parseInt(rec.manualRank || rec.rank, 10);
-        if (rank >= 1 && rank <= 4) {
-          ranks[rank - 1]++;
+        if (!m.isChipSettlement) {
+          const rank = parseInt(rec.rank, 10);
+          if (rank >= 1 && rank <= 4) {
+            ranks[rank - 1]++;
+          }
         }
       }
     });
@@ -609,21 +619,25 @@ function renderLiveMatches(session, currentMatches) {
   }
 
   container.innerHTML = currentMatches.map(m => {
+    const isChip = !!m.isChipSettlement;
     // Records
     const records = m.records || [];
-    // Sort records by rank
+    // Sort records by rank (or score desc for chip settlement)
     const sortedRecords = [...records].sort((a, b) => {
-      const rA = a.manualRank || a.rank || 99;
-      const rB = b.manualRank || b.rank || 99;
+      if (isChip) {
+        return (parseFloat(b.score) || 0) - (parseFloat(a.score) || 0);
+      }
+      const rA = parseInt(a.rank, 10) || 99;
+      const rB = parseInt(b.rank, 10) || 99;
       return rA - rB;
     });
 
     const rowsHtml = sortedRecords.map(rec => {
       const player = viewerState.players.find(p => p.id === rec.playerId) || { name: '未設定' };
       const scoreNum = parseFloat(rec.score) || 0;
-      const scoreColor = scoreNum > 0 ? 'text-emerald-400' : (scoreNum < 0 ? 'text-rose-400' : 'text-slate-400');
+      const scoreColor = scoreNum > 0 ? (isChip ? 'text-cyan-400' : 'text-emerald-400') : (scoreNum < 0 ? 'text-rose-400' : 'text-slate-400');
       const scoreStr = scoreNum > 0 ? `+${scoreNum.toFixed(1)}` : scoreNum.toFixed(1);
-      const rank = parseInt(rec.manualRank || rec.rank, 10) || '-';
+      const rank = parseInt(rec.rank, 10) || '-';
       const rankBadgeColors = {
         1: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
         2: 'bg-slate-400/20 text-slate-200 border-slate-400/40',
@@ -632,16 +646,22 @@ function renderLiveMatches(session, currentMatches) {
       };
 
       const seatIdx = parseInt(rec.seat, 10);
-      const seatBadgeHtml = (!isNaN(seatIdx) && seatIdx >= 0 && seatIdx <= 3)
+      const seatBadgeHtml = (!isChip && !isNaN(seatIdx) && seatIdx >= 0 && seatIdx <= 3)
         ? `<span class="text-[10px] font-black px-1 rounded bg-slate-800 ${SEAT_COLORS[seatIdx]}">${SEAT_SHORT[seatIdx]}</span>`
         : '';
 
       return `
         <div class="flex items-center justify-between py-1.5 px-3 rounded-xl bg-dark-900/60 border border-slate-800/40">
           <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-md text-[11px] font-bold flex items-center justify-center border ${rankBadgeColors[rank] || 'bg-slate-800 text-slate-400 border-slate-700'}">
-              ${rank}
-            </span>
+            ${!isChip ? `
+              <span class="w-5 h-5 rounded-md text-[11px] font-bold flex items-center justify-center border ${rankBadgeColors[rank] || 'bg-slate-800 text-slate-400 border-slate-700'}">
+                ${rank}
+              </span>
+            ` : `
+              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                チップ
+              </span>
+            `}
             ${seatBadgeHtml}
             <span class="text-xs sm:text-sm font-semibold text-slate-200 truncate max-w-[120px] sm:max-w-none">
               ${escapeHtml(player.name)}
@@ -655,12 +675,18 @@ function renderLiveMatches(session, currentMatches) {
     }).join('');
 
     return `
-      <div class="bg-dark-850 border border-slate-800 rounded-2xl p-4 shadow-sm hover:border-slate-700 transition">
+      <div class="bg-dark-850 border ${isChip ? 'border-cyan-500/40' : 'border-slate-800'} rounded-2xl p-4 shadow-sm hover:border-slate-700 transition">
         <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
           <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded-lg bg-brand-500/20 text-brand-400 border border-brand-500/30 text-xs font-bold">
-              第 ${m.roundNumber} 戦
-            </span>
+            ${isChip ? `
+              <span class="px-2 py-0.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-bold">
+                チップ精算
+              </span>
+            ` : `
+              <span class="px-2 py-0.5 rounded-lg bg-brand-500/20 text-brand-400 border border-brand-500/30 text-xs font-bold">
+                第 ${m.roundNumber} 戦
+              </span>
+            `}
             <span class="text-[11px] text-slate-400">4名集計済</span>
           </div>
           <span class="text-[11px] text-slate-500 font-mono">
@@ -968,6 +994,7 @@ function renderViewerStatsTable() {
   if (!tbody) return;
 
   const selectedLocations = viewerState.statsSelectedLocations || [];
+  const statsMode = document.getElementById('viewer-stats-mode-filter')?.value || 'combined';
   const fromDate = document.getElementById('viewer-stats-date-from')?.value || '';
   const toDate = document.getElementById('viewer-stats-date-to')?.value || '';
 
@@ -995,46 +1022,69 @@ function renderViewerStatsTable() {
       id: p.id,
       name: p.name,
       totalMatches: 0,
+      chipCount: 0,
       r1: 0,
       r2: 0,
       r3: 0,
       r4: 0,
+      matchScore: 0,
+      chipScore: 0,
       totalScore: 0
     };
   });
 
   filteredMatches.forEach(m => {
+    const isChip = !!m.isChipSettlement;
     (m.records || []).forEach(rec => {
       const entry = playerStatsMap[rec.playerId];
       if (entry && rec) {
         const sc = parseFloat(rec.score);
-        if (!isNaN(sc)) {
-          entry.totalMatches++;
-          entry.totalScore += sc;
+        if (isChip) {
+          if (!isNaN(sc)) {
+            entry.chipScore += sc;
+            entry.chipCount++;
+          }
+        } else {
+          if (!isNaN(sc)) {
+            entry.totalMatches++;
+            entry.matchScore += sc;
+          }
+          const rank = parseInt(rec.rank, 10);
+          if (rank === 1) entry.r1++;
+          else if (rank === 2) entry.r2++;
+          else if (rank === 3) entry.r3++;
+          else if (rank === 4) entry.r4++;
         }
-        const rank = parseInt(rec.manualRank || rec.rank, 10);
-        if (rank === 1) entry.r1++;
-        else if (rank === 2) entry.r2++;
-        else if (rank === 3) entry.r3++;
-        else if (rank === 4) entry.r4++;
       }
     });
   });
 
   let statsList = Object.values(playerStatsMap)
-    .filter(item => item.totalMatches > 0)
+    .filter(item => item.totalMatches > 0 || item.chipCount > 0)
     .map(item => {
       const top2 = item.r1 + item.r2;
       const top2Rate = item.totalMatches > 0 ? ((top2 / item.totalMatches) * 100).toFixed(1) : 0;
-      const avgRank = item.totalMatches > 0
-        ? ((item.r1 * 1 + item.r2 * 2 + item.r3 * 3 + item.r4 * 4) / item.totalMatches).toFixed(2)
-        : '-';
-      const avgScore = item.totalMatches > 0 ? (item.totalScore / item.totalMatches).toFixed(1) : 0;
+      const avgRankVal = item.totalMatches > 0
+        ? ((item.r1 * 1 + item.r2 * 2 + item.r3 * 3 + item.r4 * 4) / item.totalMatches)
+        : null;
+
+      const matchScoreRounded = Math.round(item.matchScore * 10) / 10;
+      const chipScoreRounded = Math.round(item.chipScore * 10) / 10;
+      let displayScore = matchScoreRounded + chipScoreRounded;
+      if (statsMode === 'match_only') displayScore = matchScoreRounded;
+      else if (statsMode === 'chip_only') displayScore = chipScoreRounded;
+      displayScore = Math.round(displayScore * 10) / 10;
+
+      const avgScore = item.totalMatches > 0 ? (displayScore / item.totalMatches).toFixed(1) : 0;
 
       return {
         ...item,
+        matchScore: matchScoreRounded,
+        chipScore: chipScoreRounded,
+        totalScore: displayScore,
         top2Rate: parseFloat(top2Rate),
-        avgRank: parseFloat(avgRank) || 99,
+        avgRankDisplay: avgRankVal !== null ? avgRankVal.toFixed(2) : '-',
+        avgRank: avgRankVal !== null ? avgRankVal : 99,
         avgScore: parseFloat(avgScore)
       };
     });
@@ -1049,25 +1099,27 @@ function renderViewerStatsTable() {
   });
 
   if (statsList.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="11" class="py-8 text-center text-slate-500">戦績データがありません</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="py-8 text-center text-slate-500">戦績データがありません</td></tr>';
     return;
   }
 
   tbody.innerHTML = statsList.map((st, idx) => {
     const scoreColor = st.totalScore > 0 ? 'text-emerald-400 font-bold' : (st.totalScore < 0 ? 'text-rose-400 font-bold' : 'text-slate-300');
+    const chipColor = st.chipScore > 0 ? 'text-cyan-400 font-bold' : (st.chipScore < 0 ? 'text-rose-400 font-bold' : 'text-slate-400');
     return `
       <tr class="hover:bg-slate-800/40 transition">
         <td class="py-3 px-3 font-bold text-slate-400">${idx + 1}</td>
         <td class="py-3 px-3 font-semibold text-white">${escapeHtml(st.name)}</td>
         <td class="py-3 px-3 text-right font-mono ${scoreColor}">${st.totalScore > 0 ? '+' : ''}${st.totalScore.toFixed(1)}</td>
-        <td class="py-3 px-2 text-right font-mono text-slate-200">${st.avgRank}</td>
+        <td class="py-3 px-2 text-right font-mono text-slate-200">${st.avgRankDisplay}</td>
         <td class="py-3 px-2 text-right font-mono text-slate-300">${st.totalMatches}</td>
         <td class="py-3 px-2 text-right font-mono text-amber-400">${st.r1}</td>
         <td class="py-3 px-2 text-right font-mono text-slate-300">${st.r2}</td>
         <td class="py-3 px-2 text-right font-mono text-amber-600">${st.r3}</td>
         <td class="py-3 px-2 text-right font-mono text-slate-400">${st.r4}</td>
+        <td class="py-3 px-2 text-right font-mono ${chipColor}">${st.chipScore > 0 ? '+' : ''}${st.chipScore.toFixed(1)}</td>
         <td class="py-3 px-2 text-right font-mono text-brand-400">${st.top2Rate}%</td>
-        <td class="py-3 px-3 text-right font-mono text-slate-300">${st.avgScore > 0 ? '+' : ''}${st.avgScore.toFixed(1)}</td>
+        <td class="py-3 px-3 text-right font-mono text-slate-300">${st.totalMatches > 0 ? ((st.avgScore > 0 ? '+' : '') + st.avgScore.toFixed(1)) : '-'}</td>
       </tr>
     `;
   }).join('');
