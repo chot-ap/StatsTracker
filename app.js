@@ -12,12 +12,14 @@ const STORAGE_KEYS = {
   MATCHES: 'scoretrack_matches',
   CURRENT_SESSION: 'scoretrack_current_session_id',
   DEVICE_ID: 'scoretrack_device_id',
+  SCORING_RULES: 'scoretrack_scoring_rules',
 };
 
 let state = {
   players: [],        // [{ id, name, createdAt }]
   sessions: [],       // [{ id, date, location, playerIds: [id1, id2, id3, id4], createdAt, activeEditor: { deviceId, timestamp } }]
-  matches: [],        // [{ id, sessionId, roundNumber, records: [{ playerId, score, rank, manualRank }] }]
+  matches: [],        // [{ id, sessionId, roundNumber, inputMode, ruleId, records: [{ playerId, score, rawScore, rank, manualRank, isYakitori, tobiRole }] }]
+  scoringRules: [],   // [{ id, name, isDefault, startingPoints, returnPoints, uma, rounding, tieBreak, inputUnit, tobiEnabled, tobiPoints, yakitoriEnabled, yakitoriPoints, yakitoriDistribution }]
   currentSessionId: null,
   activeTab: 'session',
   isSessionLockedMode: false, // URLパラメータ (?session=xxx) による担当卓固定モード
@@ -119,13 +121,17 @@ function loadData() {
     const s = localStorage.getItem(STORAGE_KEYS.SESSIONS);
     const m = localStorage.getItem(STORAGE_KEYS.MATCHES);
     const curr = localStorage.getItem(STORAGE_KEYS.CURRENT_SESSION);
+    const r = localStorage.getItem(STORAGE_KEYS.SCORING_RULES);
 
     state.players = p ? JSON.parse(p) : [];
     state.sessions = s ? JSON.parse(s) : [];
     state.matches = m ? JSON.parse(m) : [];
     state.currentSessionId = curr || (state.sessions[0]?.id || null);
+    state.scoringRules = r ? JSON.parse(r) : [];
+    ensureScoringRules();
   } catch (err) {
     console.error('Failed to load localStorage data', err);
+    ensureScoringRules();
     showToast('データの読み込みに失敗しました', 'error');
   }
 }
@@ -135,6 +141,7 @@ function saveData() {
     localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(state.players));
     localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(state.sessions));
     localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(state.matches));
+    localStorage.setItem(STORAGE_KEYS.SCORING_RULES, JSON.stringify(state.scoringRules));
     if (state.currentSessionId) {
       localStorage.setItem(STORAGE_KEYS.CURRENT_SESSION, state.currentSessionId);
     }
@@ -1005,7 +1012,7 @@ function initializeDefaultData() {
 function switchTab(tabName) {
   state.activeTab = tabName;
   // 精算機能（settlement / settlement-history）は一旦非表示のためタブ切替対象から除外
-  const tabs = ['session', 'stats', 'players', 'data'];
+  const tabs = ['session', 'stats', 'rules', 'players', 'data'];
 
   tabs.forEach(tab => {
     const content = document.getElementById(`tab-content-${tab}`);
@@ -1039,6 +1046,8 @@ function switchTab(tabName) {
   } else if (tabName === 'stats') {
     populateStatsLocationFilter();
     renderStatsTable();
+  } else if (tabName === 'rules') {
+    renderScoringRulesView();
   } else if (tabName === 'players') {
     renderPlayersList();
   } else if (tabName === 'session') {
@@ -1053,7 +1062,9 @@ function switchTab(tabName) {
 // ============================================================================
 function renderAll() {
   renderSessionSelector();
+  renderNextMatchRuleSelect();
   renderSessionView();
+  renderScoringRulesView();
   renderSettlementView();
   renderPlayersList();
   populateStatsLocationFilter();
@@ -1405,30 +1416,47 @@ function createMatchCardElement(match, session) {
   card.id = `match-card-${match.id}`;
   card.className = 'bg-dark-800/95 border border-slate-700/80 rounded-xl sm:rounded-2xl p-2 sm:p-3.5 shadow-md transition space-y-2';
 
-  // Calculate sum and validation state
-  const { sum, isZero } = calculateMatchScoreSum(match);
-  const sumFormatted = (sum > 0 ? '+' : '') + sum.toFixed(1);
+  const isRawMode = match.inputMode === 'raw';
+  const rule = getScoringRuleById(match.ruleId);
 
-  // Validation pill
-  let validationPillHtml = '';
-    // Validation pill container
-    const validationPillContainer = `
-      <div id="validation-pill-${match.id}" class="inline-flex items-center">
-        ${getValidationPillHtml(sum, isZero)}
-      </div>
-    `;
+  // Validation pill container
+  const validationPillContainer = `
+    <div id="validation-pill-${match.id}" class="inline-flex items-center">
+      ${getMatchValidationPillHtml(match)}
+    </div>
+  `;
+
+  // Rule selector options (shown in raw mode)
+  const ruleOptionsHtml = state.scoringRules.map(r => {
+    const label = r.isDefault ? `★ ${r.name}` : r.name;
+    return `<option value="${r.id}" ${r.id === rule.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
 
   // Header of match card
   let html = `
-    <div class="flex items-center justify-between border-b border-slate-700/60 pb-1.5 sm:pb-2">
-      <div class="flex items-center gap-1.5 sm:gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-700/60 pb-1.5 sm:pb-2">
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
         <span class="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-slate-700 flex items-center justify-center text-[11px] sm:text-xs font-bold text-white">
           ${match.roundNumber}
         </span>
         <h4 class="text-xs sm:text-sm font-bold text-white">第${match.roundNumber}戦</h4>
         ${validationPillContainer}
       </div>
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1.5 ml-auto">
+        <!-- Input Mode Toggle: 素点計算 / 直接pt -->
+        <div class="inline-flex rounded-lg bg-dark-900 p-0.5 border border-slate-700/80 text-[10px] sm:text-[11px] font-bold">
+          <button type="button" onclick="toggleMatchInputMode('${match.id}', 'raw')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">素点</button>
+          <button type="button" onclick="toggleMatchInputMode('${match.id}', 'direct')" class="px-1.5 sm:px-2 py-0.5 rounded-md transition ${!isRawMode ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}">直接pt</button>
+        </div>
+        ${isRawMode ? `
+          <select
+            onchange="changeMatchRule('${match.id}', this.value)"
+            title="この半荘の点数計算パターン"
+            class="bg-dark-900 border border-slate-700 text-slate-200 text-[10px] sm:text-xs rounded-lg px-1.5 py-1 max-w-[125px] sm:max-w-[170px] focus:border-brand-500 focus:outline-none cursor-pointer"
+          >
+            ${ruleOptionsHtml}
+          </select>
+        ` : ''}
         <button onclick="deleteMatch('${match.id}')" title="この対局を削除" class="p-1 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
           <i data-lucide="trash-2" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
         </button>
@@ -1440,21 +1468,73 @@ function createMatchCardElement(match, session) {
   html += `<div class="grid grid-cols-4 gap-1.5 sm:gap-2.5 pt-0.5">`;
 
   const sessionPlayers = session.playerIds || [];
+  const { isZero } = calculateMatchScoreSum(match);
+  const rawPlaceholder = (rule.inputUnit === 100) ? String(Math.round((rule.startingPoints || 25000) / 100)) : String(rule.startingPoints || 25000);
+  const showBonusRow = isRawMode && (rule.tobiEnabled || rule.yakitoriEnabled);
 
   for (let seatIdx = 0; seatIdx < 4; seatIdx++) {
     const playerId = sessionPlayers[seatIdx] || '';
     const player = state.players.find(p => p.id === playerId);
     const playerName = player ? player.name : `席${seatIdx + 1}(未設定)`;
+    const key = playerId || seatIdx;
 
     // Find record for this seat / player
     let record = match.records.find(r => r.playerId === playerId);
     if (!record) {
-      record = match.records[seatIdx] || { playerId: playerId, score: '', rank: seatIdx + 1, manualRank: false };
+      record = match.records[seatIdx] || { playerId: playerId, score: '', rawScore: '', rank: seatIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
     }
 
     const currentScore = record.score !== null && record.score !== undefined ? record.score : '';
+    const currentRawScore = record.rawScore !== null && record.rawScore !== undefined ? record.rawScore : '';
     const currentRank = record.rank || (seatIdx + 1);
     const rankBadgeClass = getRankBadgeClass(currentRank);
+
+    // Format calculated pt display for raw mode
+    let calcPtHtml = '';
+    if (isRawMode) {
+      const scoreNum = parseFloat(currentScore);
+      const hasCalc = currentScore !== '' && !isNaN(scoreNum);
+      const ptColor = !hasCalc ? 'text-slate-500' : scoreNum > 0 ? 'text-emerald-400' : scoreNum < 0 ? 'text-rose-400' : 'text-slate-300';
+      const ptText = !hasCalc ? '-' : `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(1)}`;
+      calcPtHtml = `<span id="calc-score-${match.id}-${key}" class="text-[10px] sm:text-xs font-mono-score font-bold ${ptColor} ml-auto truncate">${ptText}</span>`;
+    }
+
+    // Bonus toggle buttons (Tobi / Yakitori) for raw mode
+    let bonusRowHtml = '';
+    if (showBonusRow) {
+      const isYaki = !!record.isYakitori;
+      const tobiRole = record.tobiRole || '';
+      const tobiLabel = tobiRole === 'tobi' ? '飛(-)' : tobiRole === 'tobashi' ? '飛(+)' : 'トビ';
+      const tobiClass = tobiRole === 'tobi'
+        ? 'bg-rose-500/25 text-rose-300 border-rose-500/50 font-bold'
+        : tobiRole === 'tobashi'
+          ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50 font-bold'
+          : 'bg-dark-850 text-slate-400 border-slate-700/70 hover:text-slate-200';
+      const yakiClass = isYaki
+        ? 'bg-amber-500/25 text-amber-300 border-amber-500/50 font-bold'
+        : 'bg-dark-850 text-slate-400 border-slate-700/70 hover:text-slate-200';
+
+      bonusRowHtml = `
+        <div class="flex items-center gap-1 pt-0.5">
+          ${rule.yakitoriEnabled ? `
+            <button
+              type="button"
+              onclick="toggleRecordYakitori('${match.id}', '${key}')"
+              title="焼き鳥（罰符 -${rule.yakitoriPoints}pt）のON/OFF"
+              class="flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${yakiClass}"
+            >焼鳥</button>
+          ` : ''}
+          ${rule.tobiEnabled ? `
+            <button
+              type="button"
+              onclick="cycleRecordTobiRole('${match.id}', '${key}')"
+              title="トビ賞（タップで なし → 飛(-) → 飛(+) 切替）"
+              class="flex-1 text-[9px] sm:text-[10px] py-0.5 px-1 rounded border transition text-center truncate ${tobiClass}"
+            >${tobiLabel}</button>
+          ` : ''}
+        </div>
+      `;
+    }
 
     html += `
       <div class="bg-dark-900/90 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 border-l-2 sm:border-l-4 ${SEAT_BORDER_CLASSES[seatIdx]} border border-slate-700/60 space-y-1 sm:space-y-1.5 min-w-0">
@@ -1464,42 +1544,56 @@ function createMatchCardElement(match, session) {
           <span class="text-[11px] sm:text-xs font-semibold text-slate-200 truncate" title="${escapeHtml(playerName)}">${escapeHtml(playerName)}</span>
         </div>
 
-        <!-- Rank Dropdown (Auto-calculated, manually overridable) -->
-        <div class="flex items-center">
+        <!-- Rank Dropdown & Calculated Pt (in raw mode) -->
+        <div class="flex items-center gap-1">
           <select
-            id="rank-select-${match.id}-${playerId || seatIdx}"
-            onchange="handleRankChange('${match.id}', '${playerId || seatIdx}', this.value)"
-            class="w-full sm:w-auto appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${rankBadgeClass} bg-dark-850 cursor-pointer focus:outline-none transition"
+            id="rank-select-${match.id}-${key}"
+            onchange="handleRankChange('${match.id}', '${key}', this.value)"
+            class="${isRawMode ? 'w-auto' : 'w-full sm:w-auto'} appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${rankBadgeClass} bg-dark-850 cursor-pointer focus:outline-none transition flex-shrink-0"
           >
             <option value="1" ${currentRank == 1 ? 'selected' : ''}>1位</option>
             <option value="2" ${currentRank == 2 ? 'selected' : ''}>2位</option>
             <option value="3" ${currentRank == 3 ? 'selected' : ''}>3位</option>
             <option value="4" ${currentRank == 4 ? 'selected' : ''}>4位</option>
           </select>
+          ${calcPtHtml}
         </div>
 
         <!-- Score Input & Quick +/- Toggle -->
         <div class="flex items-center gap-1">
           <div class="relative flex-1 min-w-0">
-            <input
-              type="number"
-              step="any"
-              inputmode="decimal"
-              placeholder="0"
-              value="${currentScore}"
-              oninput="handleScoreInput('${match.id}', '${playerId || seatIdx}', this.value)"
-              class="w-full bg-dark-850 border ${!isZero ? 'border-slate-700 focus:border-rose-400' : 'border-slate-700 focus:border-brand-500'} rounded-md sm:rounded-lg py-1 px-1 sm:px-2 text-right text-xs sm:text-base font-mono-score font-bold text-white focus:outline-none transition"
-            >
+            ${isRawMode ? `
+              <input
+                type="number"
+                step="any"
+                inputmode="decimal"
+                placeholder="${rawPlaceholder}"
+                value="${currentRawScore}"
+                oninput="handleRawScoreInput('${match.id}', '${key}', this.value)"
+                class="w-full bg-dark-850 border border-slate-700 focus:border-brand-500 rounded-md sm:rounded-lg py-1 px-1 sm:px-2 text-right text-xs sm:text-base font-mono-score font-bold text-white focus:outline-none transition"
+              >
+            ` : `
+              <input
+                type="number"
+                step="any"
+                inputmode="decimal"
+                placeholder="0"
+                value="${currentScore}"
+                oninput="handleScoreInput('${match.id}', '${key}', this.value)"
+                class="w-full bg-dark-850 border ${!isZero ? 'border-slate-700 focus:border-rose-400' : 'border-slate-700 focus:border-brand-500'} rounded-md sm:rounded-lg py-1 px-1 sm:px-2 text-right text-xs sm:text-base font-mono-score font-bold text-white focus:outline-none transition"
+              >
+            `}
           </div>
           <button
             type="button"
-            onclick="toggleScoreSign('${match.id}', '${playerId || seatIdx}')"
+            onclick="${isRawMode ? `toggleRawScoreSign('${match.id}', '${key}')` : `toggleScoreSign('${match.id}', '${key}')`}"
             title="正負（+/-）を切り替え"
             class="px-1.5 sm:px-2 py-1 rounded-md sm:rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-[11px] sm:text-xs font-bold transition flex-shrink-0"
           >
             ±
           </button>
         </div>
+        ${bonusRowHtml}
       </div>
     `;
   }
@@ -1548,16 +1642,24 @@ function addNewMatch() {
 
   const currentMatches = state.matches.filter(m => m.sessionId === session.id);
   const nextRoundNumber = currentMatches.length + 1;
+  const nextRuleSel = document.getElementById('next-match-rule-select');
+  const defaultRule = getDefaultScoringRule();
+  const selectedRuleId = (nextRuleSel && nextRuleSel.value) ? nextRuleSel.value : defaultRule.id;
 
   const newMatch = {
     id: 'm_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
     sessionId: session.id,
     roundNumber: nextRoundNumber,
+    inputMode: 'raw',
+    ruleId: selectedRuleId,
     records: playerIds.map((pid, idx) => ({
       playerId: pid,
       score: '',
+      rawScore: '',
       rank: idx + 1,
-      manualRank: false
+      manualRank: false,
+      isYakitori: false,
+      tobiRole: ''
     })),
     createdAt: new Date().toISOString()
   };
@@ -1670,6 +1772,152 @@ function toggleScoreSign(matchId, playerIdentifier) {
   lucide.createIcons();
 }
 
+function handleRawScoreInput(matchId, playerIdentifier, value) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  let record = match.records.find(r => r.playerId === playerIdentifier);
+  if (!record && !isNaN(parseInt(playerIdentifier, 10))) {
+    record = match.records[parseInt(playerIdentifier, 10)];
+  }
+  if (!record) return;
+
+  record.rawScore = value;
+  calculateMatchFromRawScores(match);
+
+  saveData();
+  debounceSyncMatch(match);
+
+  const currentMatches = state.matches.filter(m => m.sessionId === session?.id);
+  renderStickySummaryCards(session, currentMatches);
+  updateMatchCardUIOnly(match, session);
+}
+
+function toggleRawScoreSign(matchId, playerIdentifier) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  let record = match.records.find(r => r.playerId === playerIdentifier);
+  if (!record && !isNaN(parseInt(playerIdentifier, 10))) {
+    record = match.records[parseInt(playerIdentifier, 10)];
+  }
+  if (!record) return;
+
+  if (record.rawScore === '' || record.rawScore === null || record.rawScore === undefined) {
+    record.rawScore = '-';
+  } else {
+    const val = parseFloat(record.rawScore);
+    if (!isNaN(val)) {
+      record.rawScore = (-val).toString();
+    } else if (String(record.rawScore).startsWith('-')) {
+      record.rawScore = String(record.rawScore).replace('-', '');
+    } else {
+      record.rawScore = '-' + record.rawScore;
+    }
+  }
+
+  calculateMatchFromRawScores(match);
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
+function toggleMatchInputMode(matchId, mode) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match || match.inputMode === mode) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  match.inputMode = mode;
+  if (mode === 'raw') {
+    if (!match.ruleId) {
+      match.ruleId = getDefaultScoringRule().id;
+    }
+    calculateMatchFromRawScores(match);
+  }
+
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
+function changeMatchRule(matchId, ruleId) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  match.ruleId = ruleId;
+  if (match.inputMode === 'raw') {
+    calculateMatchFromRawScores(match);
+  }
+
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
+function toggleRecordYakitori(matchId, playerIdentifier) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  let record = match.records.find(r => r.playerId === playerIdentifier);
+  if (!record && !isNaN(parseInt(playerIdentifier, 10))) {
+    record = match.records[parseInt(playerIdentifier, 10)];
+  }
+  if (!record) return;
+
+  record.isYakitori = !record.isYakitori;
+  calculateMatchFromRawScores(match);
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
+function cycleRecordTobiRole(matchId, playerIdentifier) {
+  const match = state.matches.find(m => m.id === matchId);
+  if (!match) return;
+
+  const session = getCurrentSession();
+  if (session) claimSessionEditorLock(session);
+
+  let record = match.records.find(r => r.playerId === playerIdentifier);
+  if (!record && !isNaN(parseInt(playerIdentifier, 10))) {
+    record = match.records[parseInt(playerIdentifier, 10)];
+  }
+  if (!record) return;
+
+  // Cycle: '' -> 'tobi' (飛ばされた -) -> 'tobashi' (飛ばした +) -> ''
+  if (!record.tobiRole) {
+    record.tobiRole = 'tobi';
+  } else if (record.tobiRole === 'tobi') {
+    record.tobiRole = 'tobashi';
+  } else {
+    record.tobiRole = '';
+  }
+
+  calculateMatchFromRawScores(match);
+  saveData();
+  debounceSyncMatch(match);
+  renderSessionView();
+  lucide.createIcons();
+}
+
 function handleRankChange(matchId, playerIdentifier, newRank) {
   const match = state.matches.find(m => m.id === matchId);
   if (!match) return;
@@ -1685,6 +1933,10 @@ function handleRankChange(matchId, playerIdentifier, newRank) {
 
   record.rank = parseInt(newRank, 10);
   record.manualRank = true; // flag that user manually overrode rank
+
+  if (match.inputMode === 'raw') {
+    calculateMatchFromRawScores(match);
+  }
 
   saveData();
   debounceSyncMatch(match);
@@ -1720,6 +1972,54 @@ function recalculateRanksForMatch(match) {
   });
 }
 
+function getMatchValidationPillHtml(match) {
+  if (match.inputMode === 'raw') {
+    const rawCheck = calculateRawScoreValidation(match);
+    const { sum, isZero } = calculateMatchScoreSum(match);
+
+    if (rawCheck.filledCount === 0) {
+      return `
+        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 text-[11px] font-semibold border border-slate-700">
+          <span>素点未入力 (${rawCheck.expectedTotal.toLocaleString()}点)</span>
+        </div>
+      `;
+    }
+
+    if (!rawCheck.isRawValid) {
+      const diffDisplay = rawCheck.unit === 100
+        ? (rawCheck.diff / 100).toFixed(0)
+        : rawCheck.diff.toLocaleString();
+      const diffSign = rawCheck.diff > 0 ? '+' : '';
+      return `
+        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400 text-[11px] font-bold border border-rose-500/40 validation-error-glow">
+          <i data-lucide="alert-circle" class="w-3 h-3"></i>
+          <span>素点差: ${diffSign}${diffDisplay}${rawCheck.unit === 100 ? ' (×100)' : ''}</span>
+        </div>
+      `;
+    }
+
+    if (!isZero) {
+      const sumStr = (sum > 0 ? '+' : '') + sum.toFixed(1);
+      return `
+        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold border border-amber-500/40">
+          <i data-lucide="alert-triangle" class="w-3 h-3"></i>
+          <span>pt合計: ${sumStr} (トビ賞ペア確認)</span>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-semibold border border-emerald-500/30">
+        <i data-lucide="check-circle" class="w-3 h-3"></i>
+        <span>素点OK / ±0.0</span>
+      </div>
+    `;
+  }
+
+  const { sum, isZero } = calculateMatchScoreSum(match);
+  return getValidationPillHtml(sum, isZero);
+}
+
 function getValidationPillHtml(sum, isZero) {
   const sumFormatted = (sum > 0 ? '+' : '') + sum.toFixed(1);
   if (isZero) {
@@ -1752,28 +2052,40 @@ function getRankBadgeClass(rank) {
 }
 
 function updateMatchCardUIOnly(match, session) {
-  const { sum, isZero } = calculateMatchScoreSum(match);
+  const isRawMode = match.inputMode === 'raw';
 
   // Update validation pill smoothly without re-rendering the whole card or breaking input focus
   const pillContainer = document.getElementById(`validation-pill-${match.id}`);
   if (pillContainer) {
-    pillContainer.innerHTML = getValidationPillHtml(sum, isZero);
+    pillContainer.innerHTML = getMatchValidationPillHtml(match);
   }
 
-  // Update rank selects
+  // Update rank selects & calculated score displays
   const sessionPlayers = session.playerIds || [];
   for (let seatIdx = 0; seatIdx < 4; seatIdx++) {
     const playerId = sessionPlayers[seatIdx] || '';
+    const key = playerId || seatIdx;
     let record = match.records.find(r => r.playerId === playerId);
     if (!record) {
       record = match.records[seatIdx];
     }
     if (!record) continue;
 
-    const rankSelect = document.getElementById(`rank-select-${match.id}-${playerId || seatIdx}`);
+    const rankSelect = document.getElementById(`rank-select-${match.id}-${key}`);
     if (rankSelect) {
       rankSelect.value = record.rank;
-      rankSelect.className = `w-full sm:w-auto appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${getRankBadgeClass(record.rank)} bg-dark-850 cursor-pointer focus:outline-none transition`;
+      rankSelect.className = `${isRawMode ? 'w-auto' : 'w-full sm:w-auto'} appearance-none text-center text-[10px] sm:text-[11px] font-bold py-0.5 px-1.5 rounded border ${getRankBadgeClass(record.rank)} bg-dark-850 cursor-pointer focus:outline-none transition flex-shrink-0`;
+    }
+
+    if (isRawMode) {
+      const calcEl = document.getElementById(`calc-score-${match.id}-${key}`);
+      if (calcEl) {
+        const scoreNum = parseFloat(record.score);
+        const hasCalc = record.score !== '' && record.score !== null && record.score !== undefined && !isNaN(scoreNum);
+        const ptColor = !hasCalc ? 'text-slate-500' : scoreNum > 0 ? 'text-emerald-400' : scoreNum < 0 ? 'text-rose-400' : 'text-slate-300';
+        calcEl.textContent = !hasCalc ? '-' : `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(1)}`;
+        calcEl.className = `text-[10px] sm:text-xs font-mono-score font-bold ${ptColor} ml-auto truncate`;
+      }
     }
   }
 
@@ -2503,11 +2815,12 @@ function handleSaveSession(e) {
 // ============================================================================
 function exportDataToFile() {
   const exportPayload = {
-    version: '1.0',
+    version: '1.1',
     exportedAt: new Date().toISOString(),
     players: state.players,
     sessions: state.sessions,
-    matches: state.matches
+    matches: state.matches,
+    scoringRules: state.scoringRules
   };
 
   const jsonStr = JSON.stringify(exportPayload, null, 2);
@@ -2526,11 +2839,12 @@ function exportDataToFile() {
 
 function copyDataToClipboard() {
   const exportPayload = {
-    version: '1.0',
+    version: '1.1',
     exportedAt: new Date().toISOString(),
     players: state.players,
     sessions: state.sessions,
-    matches: state.matches
+    matches: state.matches,
+    scoringRules: state.scoringRules
   };
   const jsonStr = JSON.stringify(exportPayload, null, 2);
   navigator.clipboard.writeText(jsonStr).then(() => {
@@ -2585,6 +2899,10 @@ function applyImportedData(data) {
   state.players = Array.isArray(data.players) ? data.players : [];
   state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
   state.matches = Array.isArray(data.matches) ? data.matches : [];
+  if (Array.isArray(data.scoringRules) && data.scoringRules.length > 0) {
+    state.scoringRules = data.scoringRules;
+  }
+  ensureScoringRules();
   state.currentSessionId = state.sessions[0]?.id || null;
 
   saveData();
@@ -3734,6 +4052,611 @@ function openSettlementSession(sessionId) {
   switchTab('settlement');
   showToast('選択したセッションの精算画面を開きました', 'info');
 }
+
+// ============================================================================
+// Scoring Rules Management & Calculation Engine (点数計算設定・自動計算)
+// ============================================================================
+function getDefaultScoringRulePresets() {
+  return [
+    {
+      id: 'rule_default_10_20',
+      name: '標準 10-20 (25000/30000)',
+      isDefault: true,
+      startingPoints: 25000,
+      returnPoints: 30000,
+      uma: [20, 10, -10, -20],
+      rounding: 'goshanyuu',
+      tieBreak: 'seat',
+      inputUnit: 100,
+      tobiEnabled: true,
+      tobiPoints: 10,
+      yakitoriEnabled: true,
+      yakitoriPoints: 10,
+      yakitoriDistribution: 'top'
+    },
+    {
+      id: 'rule_preset_10_30',
+      name: '10-30 ワンスリー (25000/30000)',
+      isDefault: false,
+      startingPoints: 25000,
+      returnPoints: 30000,
+      uma: [30, 10, -10, -30],
+      rounding: 'goshanyuu',
+      tieBreak: 'seat',
+      inputUnit: 100,
+      tobiEnabled: true,
+      tobiPoints: 10,
+      yakitoriEnabled: true,
+      yakitoriPoints: 10,
+      yakitoriDistribution: 'top'
+    },
+    {
+      id: 'rule_preset_mleague',
+      name: 'Mリーグルール (10-30・小数)',
+      isDefault: false,
+      startingPoints: 25000,
+      returnPoints: 30000,
+      uma: [30, 10, -10, -30],
+      rounding: 'none',
+      tieBreak: 'split',
+      inputUnit: 100,
+      tobiEnabled: false,
+      tobiPoints: 0,
+      yakitoriEnabled: false,
+      yakitoriPoints: 0,
+      yakitoriDistribution: 'top'
+    }
+  ];
+}
+
+function ensureScoringRules() {
+  if (!Array.isArray(state.scoringRules) || state.scoringRules.length === 0) {
+    state.scoringRules = getDefaultScoringRulePresets();
+    try {
+      localStorage.setItem(STORAGE_KEYS.SCORING_RULES, JSON.stringify(state.scoringRules));
+    } catch (e) {}
+  }
+  // Ensure exactly one default exists
+  if (!state.scoringRules.some(r => r.isDefault)) {
+    state.scoringRules[0].isDefault = true;
+  }
+}
+
+function getDefaultScoringRule() {
+  ensureScoringRules();
+  return state.scoringRules.find(r => r.isDefault) || state.scoringRules[0];
+}
+
+function getScoringRuleById(ruleId) {
+  ensureScoringRules();
+  return state.scoringRules.find(r => r.id === ruleId) || getDefaultScoringRule();
+}
+
+function renderNextMatchRuleSelect() {
+  const sel = document.getElementById('next-match-rule-select');
+  if (!sel) return;
+  ensureScoringRules();
+
+  const currentVal = sel.value;
+  const defaultRule = getDefaultScoringRule();
+  const targetVal = (currentVal && state.scoringRules.some(r => r.id === currentVal))
+    ? currentVal
+    : defaultRule.id;
+
+  sel.innerHTML = state.scoringRules.map(r => {
+    const label = r.isDefault ? `★ ${r.name}` : r.name;
+    return `<option value="${r.id}" ${r.id === targetVal ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+function getRoundingLabel(rounding) {
+  const map = {
+    goshanyuu: '五捨六入',
+    none: '小数第1位そのまま',
+    round: '四捨五入',
+    floor: '切り捨て'
+  };
+  return map[rounding] || rounding;
+}
+
+function getTieBreakLabel(tieBreak) {
+  return tieBreak === 'split' ? '同点分け' : '席順優先';
+}
+
+function renderScoringRulesView() {
+  const container = document.getElementById('scoring-rules-list');
+  if (!container) return;
+  ensureScoringRules();
+
+  container.innerHTML = state.scoringRules.map(rule => {
+    const oka = Math.round(((rule.returnPoints - rule.startingPoints) * 4) / 100) / 10;
+    const okaSign = oka > 0 ? '+' : '';
+    const umaText = (rule.uma || [0, 0, 0, 0]).map(v => (v > 0 ? `+${v}` : `${v}`)).join(' / ');
+    const unitText = rule.inputUnit === 100 ? '100点単位 (325→32500)' : 'そのまま (32500)';
+    const tobiText = rule.tobiEnabled ? `あり (${rule.tobiPoints}pt)` : 'なし';
+    const yakitoriText = rule.yakitoriEnabled
+      ? `あり (${rule.yakitoriPoints}pt・${rule.yakitoriDistribution === 'split' ? '非焼鳥で均等割' : 'トップ総取り'})`
+      : 'なし';
+
+    return `
+      <div class="bg-dark-800 border ${rule.isDefault ? 'border-brand-500/80 shadow-lg shadow-brand-500/10' : 'border-slate-700/70'} rounded-2xl p-4 space-y-3 transition">
+        <div class="flex items-start justify-between gap-2 border-b border-slate-700/60 pb-2.5">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 class="text-sm sm:text-base font-bold text-white truncate">${escapeHtml(rule.name)}</h3>
+              ${rule.isDefault
+                ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-400 border border-brand-500/40 font-bold flex items-center gap-1"><i data-lucide="star" class="w-3 h-3"></i>デフォルト</span>`
+                : ''}
+            </div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            ${!rule.isDefault ? `
+              <button type="button" onclick="setDefaultScoringRule('${rule.id}')" title="デフォルトに設定" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-brand-600 text-slate-300 hover:text-white text-[11px] font-semibold transition">
+                デフォルトにする
+              </button>
+            ` : ''}
+            <button type="button" onclick="openScoringRuleModal('${rule.id}')" title="編集" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700 transition">
+              <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+            </button>
+            <button type="button" onclick="duplicateScoringRule('${rule.id}')" title="複製" class="p-1.5 rounded-lg text-slate-400 hover:text-brand-400 hover:bg-slate-700 transition">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            </button>
+            <button type="button" onclick="deleteScoringRule('${rule.id}')" title="削除" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="bg-dark-900/70 rounded-xl p-2.5 border border-slate-800">
+            <div class="text-[10px] text-slate-400">持ち点 / 返し点</div>
+            <div class="font-mono font-bold text-slate-100 mt-0.5">${Number(rule.startingPoints).toLocaleString()} / ${Number(rule.returnPoints).toLocaleString()}</div>
+            <div class="text-[10px] text-brand-400 font-mono">オカ: ${okaSign}${oka.toFixed(1)} pt</div>
+          </div>
+          <div class="bg-dark-900/70 rounded-xl p-2.5 border border-slate-800">
+            <div class="text-[10px] text-slate-400">ウマ (1〜4位)</div>
+            <div class="font-mono font-bold text-slate-100 mt-0.5">${umaText}</div>
+            <div class="text-[10px] text-slate-400">${getRoundingLabel(rule.rounding)}・${getTieBreakLabel(rule.tieBreak)}</div>
+          </div>
+          <div class="bg-dark-900/70 rounded-xl p-2.5 border border-slate-800">
+            <div class="text-[10px] text-rose-300">トビ賞</div>
+            <div class="font-semibold text-slate-200 mt-0.5">${tobiText}</div>
+          </div>
+          <div class="bg-dark-900/70 rounded-xl p-2.5 border border-slate-800">
+            <div class="text-[10px] text-amber-300">焼き鳥</div>
+            <div class="font-semibold text-slate-200 mt-0.5">${yakitoriText}</div>
+          </div>
+        </div>
+        <div class="text-[11px] text-slate-400 flex items-center justify-between pt-0.5">
+          <span>素点入力単位: <strong class="text-slate-200">${unitText}</strong></span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  lucide.createIcons();
+}
+
+function openScoringRuleModal(ruleId = null) {
+  const modal = document.getElementById('scoring-rule-modal');
+  if (!modal) return;
+
+  const existing = ruleId ? state.scoringRules.find(r => r.id === ruleId) : null;
+  const titleEl = document.getElementById('rule-modal-title');
+  if (titleEl) {
+    titleEl.innerHTML = existing
+      ? '<i data-lucide="edit-2" class="w-5 h-5 text-amber-400"></i>点数計算パターンの編集'
+      : '<i data-lucide="plus-circle" class="w-5 h-5 text-brand-400"></i>新規点数計算パターンの追加';
+  }
+
+  document.getElementById('rule-edit-id').value = existing ? existing.id : '';
+  document.getElementById('rule-name').value = existing ? existing.name : '';
+  document.getElementById('rule-is-default').checked = existing ? !!existing.isDefault : false;
+  document.getElementById('rule-starting-points').value = existing ? existing.startingPoints : 25000;
+  document.getElementById('rule-return-points').value = existing ? existing.returnPoints : 30000;
+
+  const uma = existing?.uma || [20, 10, -10, -20];
+  document.getElementById('rule-uma-0').value = uma[0];
+  document.getElementById('rule-uma-1').value = uma[1];
+  document.getElementById('rule-uma-2').value = uma[2];
+  document.getElementById('rule-uma-3').value = uma[3];
+
+  document.getElementById('rule-rounding').value = existing?.rounding || 'goshanyuu';
+  document.getElementById('rule-tiebreak').value = existing?.tieBreak || 'seat';
+  document.getElementById('rule-input-unit').value = String(existing?.inputUnit || 100);
+
+  document.getElementById('rule-tobi-enabled').checked = existing ? !!existing.tobiEnabled : true;
+  document.getElementById('rule-tobi-points').value = existing ? (existing.tobiPoints ?? 10) : 10;
+
+  document.getElementById('rule-yakitori-enabled').checked = existing ? !!existing.yakitoriEnabled : true;
+  document.getElementById('rule-yakitori-points').value = existing ? (existing.yakitoriPoints ?? 10) : 10;
+  document.getElementById('rule-yakitori-dist').value = existing?.yakitoriDistribution || 'top';
+
+  updateRuleModalPreviews();
+  modal.classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closeScoringRuleModal() {
+  const modal = document.getElementById('scoring-rule-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function setRulePointsPreset(type, val) {
+  const el = document.getElementById(type === 'starting' ? 'rule-starting-points' : 'rule-return-points');
+  if (el) el.value = val;
+  updateRuleModalPreviews();
+}
+
+function setRuleUmaPreset(u0, u1, u2, u3) {
+  document.getElementById('rule-uma-0').value = u0;
+  document.getElementById('rule-uma-1').value = u1;
+  document.getElementById('rule-uma-2').value = u2;
+  document.getElementById('rule-uma-3').value = u3;
+  updateRuleModalPreviews();
+}
+
+function updateRuleModalPreviews() {
+  const startPts = parseFloat(document.getElementById('rule-starting-points')?.value) || 0;
+  const retPts = parseFloat(document.getElementById('rule-return-points')?.value) || 0;
+  const oka = Math.round(((retPts - startPts) * 4) / 100) / 10;
+  const okaEl = document.getElementById('rule-oka-preview');
+  if (okaEl) {
+    const sign = oka > 0 ? '+' : '';
+    okaEl.textContent = `オカ: ${sign}${oka.toFixed(1)} pt`;
+  }
+
+  const u0 = parseFloat(document.getElementById('rule-uma-0')?.value) || 0;
+  const u1 = parseFloat(document.getElementById('rule-uma-1')?.value) || 0;
+  const u2 = parseFloat(document.getElementById('rule-uma-2')?.value) || 0;
+  const u3 = parseFloat(document.getElementById('rule-uma-3')?.value) || 0;
+  const umaSum = Math.round((u0 + u1 + u2 + u3) * 10) / 10;
+  const umaBadge = document.getElementById('rule-uma-sum-badge');
+  if (umaBadge) {
+    if (Math.abs(umaSum) < 0.001) {
+      umaBadge.textContent = '合計: 0 (OK)';
+      umaBadge.className = 'text-[11px] font-mono text-emerald-400 font-semibold';
+    } else {
+      umaBadge.textContent = `合計: ${umaSum > 0 ? '+' : ''}${umaSum} (0にしてください)`;
+      umaBadge.className = 'text-[11px] font-mono text-rose-400 font-bold';
+    }
+  }
+
+  const tobiEnabled = document.getElementById('rule-tobi-enabled')?.checked;
+  const tobiOpt = document.getElementById('rule-tobi-options');
+  if (tobiOpt) {
+    tobiOpt.classList.toggle('opacity-40', !tobiEnabled);
+    tobiOpt.classList.toggle('pointer-events-none', !tobiEnabled);
+  }
+
+  const yakitoriEnabled = document.getElementById('rule-yakitori-enabled')?.checked;
+  const yakitoriOpt = document.getElementById('rule-yakitori-options');
+  if (yakitoriOpt) {
+    yakitoriOpt.classList.toggle('opacity-40', !yakitoriEnabled);
+    yakitoriOpt.classList.toggle('pointer-events-none', !yakitoriEnabled);
+  }
+}
+
+function handleSaveScoringRule(e) {
+  e.preventDefault();
+
+  const editId = document.getElementById('rule-edit-id').value;
+  const name = document.getElementById('rule-name').value.trim();
+  const isDefault = document.getElementById('rule-is-default').checked;
+  const startingPoints = parseInt(document.getElementById('rule-starting-points').value, 10) || 25000;
+  const returnPoints = parseInt(document.getElementById('rule-return-points').value, 10) || 30000;
+  const uma = [
+    parseFloat(document.getElementById('rule-uma-0').value) || 0,
+    parseFloat(document.getElementById('rule-uma-1').value) || 0,
+    parseFloat(document.getElementById('rule-uma-2').value) || 0,
+    parseFloat(document.getElementById('rule-uma-3').value) || 0
+  ];
+
+  const umaSum = Math.round((uma[0] + uma[1] + uma[2] + uma[3]) * 10) / 10;
+  if (Math.abs(umaSum) > 0.001) {
+    showToast(`ウマの合計が ${umaSum} になっています。合計が 0 になるよう調整してください`, 'warning');
+    return;
+  }
+
+  const rulePayload = {
+    id: editId || ('rule_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4)),
+    name: name || '名称未設定パターン',
+    isDefault: isDefault,
+    startingPoints,
+    returnPoints,
+    uma,
+    rounding: document.getElementById('rule-rounding').value || 'goshanyuu',
+    tieBreak: document.getElementById('rule-tiebreak').value || 'seat',
+    inputUnit: parseInt(document.getElementById('rule-input-unit').value, 10) || 100,
+    tobiEnabled: document.getElementById('rule-tobi-enabled').checked,
+    tobiPoints: Math.max(0, parseFloat(document.getElementById('rule-tobi-points').value) || 0),
+    yakitoriEnabled: document.getElementById('rule-yakitori-enabled').checked,
+    yakitoriPoints: Math.max(0, parseFloat(document.getElementById('rule-yakitori-points').value) || 0),
+    yakitoriDistribution: document.getElementById('rule-yakitori-dist').value || 'top'
+  };
+
+  if (isDefault) {
+    state.scoringRules.forEach(r => { r.isDefault = false; });
+  }
+
+  const idx = state.scoringRules.findIndex(r => r.id === rulePayload.id);
+  if (idx >= 0) {
+    state.scoringRules[idx] = rulePayload;
+    showToast(`計算パターン「${rulePayload.name}」を更新しました`, 'success');
+  } else {
+    state.scoringRules.push(rulePayload);
+    showToast(`計算パターン「${rulePayload.name}」を追加しました`, 'success');
+  }
+
+  ensureScoringRules();
+  saveData();
+  closeScoringRuleModal();
+  renderScoringRulesView();
+  renderNextMatchRuleSelect();
+  renderSessionView();
+  lucide.createIcons();
+}
+
+function setDefaultScoringRule(ruleId) {
+  state.scoringRules.forEach(r => {
+    r.isDefault = (r.id === ruleId);
+  });
+  saveData();
+  renderScoringRulesView();
+  renderNextMatchRuleSelect();
+  const target = state.scoringRules.find(r => r.id === ruleId);
+  showToast(`「${target?.name || ''}」をデフォルトに設定しました`, 'success');
+}
+
+function duplicateScoringRule(ruleId) {
+  const src = state.scoringRules.find(r => r.id === ruleId);
+  if (!src) return;
+  const copy = {
+    ...src,
+    id: 'rule_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+    name: `${src.name} (コピー)`,
+    isDefault: false,
+    uma: [...(src.uma || [0, 0, 0, 0])]
+  };
+  state.scoringRules.push(copy);
+  saveData();
+  renderScoringRulesView();
+  renderNextMatchRuleSelect();
+  showToast(`「${copy.name}」を作成しました`, 'info');
+}
+
+function deleteScoringRule(ruleId) {
+  if (state.scoringRules.length <= 1) {
+    showToast('最低1つの計算パターンを残す必要があります', 'warning');
+    return;
+  }
+  const target = state.scoringRules.find(r => r.id === ruleId);
+  if (!target) return;
+  if (!confirm(`計算パターン「${target.name}」を削除しますか？`)) return;
+
+  state.scoringRules = state.scoringRules.filter(r => r.id !== ruleId);
+  ensureScoringRules();
+  saveData();
+  renderScoringRulesView();
+  renderNextMatchRuleSelect();
+  renderSessionView();
+  showToast(`計算パターン「${target.name}」を削除しました`, 'info');
+}
+
+// ----------------------------------------------------------------------------
+// 素点 → 最終ポイント自動計算ロジック
+// ----------------------------------------------------------------------------
+function applyMahjongRounding(diffPoints, mode) {
+  if (mode === 'none') {
+    return Math.round((diffPoints / 1000) * 10) / 10;
+  }
+  if (mode === 'goshanyuu') {
+    // 五捨六入（500以下切り捨て、600以上切り上げ）
+    const sign = diffPoints >= 0 ? 1 : -1;
+    const absVal = Math.abs(diffPoints);
+    const thousands = Math.floor(absVal / 1000);
+    const remainder = Math.round(absVal % 1000);
+    const roundedAbs = remainder >= 600 ? thousands + 1 : thousands;
+    return sign * roundedAbs;
+  }
+  if (mode === 'round') {
+    const sign = diffPoints >= 0 ? 1 : -1;
+    return sign * Math.round(Math.abs(diffPoints) / 1000);
+  }
+  if (mode === 'floor') {
+    return Math.trunc(diffPoints / 1000);
+  }
+  return Math.round((diffPoints / 1000) * 10) / 10;
+}
+
+function calculateRawScoreValidation(match) {
+  const rule = getScoringRuleById(match.ruleId);
+  const unit = rule.inputUnit || 100;
+  const expectedTotal = (rule.startingPoints || 25000) * 4;
+
+  let rawSum = 0;
+  let filledCount = 0;
+  (match.records || []).forEach(r => {
+    if (r.rawScore !== '' && r.rawScore !== null && r.rawScore !== undefined) {
+      const num = parseFloat(r.rawScore);
+      if (!isNaN(num)) {
+        rawSum += num * unit;
+        filledCount++;
+      }
+    }
+  });
+
+  rawSum = Math.round(rawSum);
+  const diff = rawSum - expectedTotal;
+  const isRawValid = filledCount === 4 && Math.abs(diff) < 1;
+  return { rawSum, expectedTotal, diff, filledCount, isRawValid, unit };
+}
+
+function calculateMatchFromRawScores(match) {
+  if (!match || match.inputMode !== 'raw') return;
+  const rule = getScoringRuleById(match.ruleId);
+  const unit = rule.inputUnit || 100;
+  const startPts = Number(rule.startingPoints) || 25000;
+  const retPts = Number(rule.returnPoints) || 30000;
+  const oka = ((retPts - startPts) * 4) / 1000;
+  const uma = rule.uma || [0, 0, 0, 0];
+
+  const records = match.records || [];
+  const entries = records.map((r, idx) => {
+    const hasVal = r.rawScore !== '' && r.rawScore !== null && r.rawScore !== undefined && !isNaN(parseFloat(r.rawScore));
+    return {
+      record: r,
+      seatIdx: idx,
+      hasVal,
+      rawPoints: hasVal ? Math.round(parseFloat(r.rawScore) * unit) : null
+    };
+  });
+
+  const filledEntries = entries.filter(e => e.hasVal);
+  if (filledEntries.length === 0) {
+    records.forEach(r => { r.score = ''; });
+    return;
+  }
+
+  // Determine ranks
+  const hasManualRank = records.some(r => r.manualRank);
+  let orderedEntries;
+  if (hasManualRank) {
+    orderedEntries = [...entries].sort((a, b) => {
+      const rA = parseInt(a.record.rank, 10) || 99;
+      const rB = parseInt(b.record.rank, 10) || 99;
+      if (rA !== rB) return rA - rB;
+      return a.seatIdx - b.seatIdx;
+    });
+  } else {
+    orderedEntries = [...entries].sort((a, b) => {
+      const vA = a.hasVal ? a.rawPoints : -99999999;
+      const vB = b.hasVal ? b.rawPoints : -99999999;
+      if (vB !== vA) return vB - vA;
+      return a.seatIdx - b.seatIdx;
+    });
+    orderedEntries.forEach((item, pos) => {
+      item.record.rank = pos + 1;
+    });
+  }
+
+  // Assign base rounded score + oka + uma
+  const calcMap = new Map();
+  entries.forEach(e => {
+    if (!e.hasVal) {
+      calcMap.set(e.record, null);
+    } else {
+      const basePt = applyMahjongRounding(e.rawPoints - retPts, rule.rounding);
+      calcMap.set(e.record, basePt);
+    }
+  });
+
+  // Uma & Oka allocation (respect tieBreak: 'seat' vs 'split')
+  if (rule.tieBreak === 'split' && !hasManualRank) {
+    let i = 0;
+    while (i < orderedEntries.length) {
+      let j = i;
+      while (
+        j + 1 < orderedEntries.length &&
+        orderedEntries[j + 1].hasVal === orderedEntries[i].hasVal &&
+        orderedEntries[j + 1].rawPoints === orderedEntries[i].rawPoints
+      ) {
+        j++;
+      }
+      const groupSize = j - i + 1;
+      let bonusSum = 0;
+      for (let k = i; k <= j; k++) {
+        bonusSum += (uma[k] || 0);
+        if (k === 0) bonusSum += oka;
+      }
+      const sharedBonus = bonusSum / groupSize;
+      for (let k = i; k <= j; k++) {
+        const rec = orderedEntries[k].record;
+        if (orderedEntries[k].hasVal) {
+          calcMap.set(rec, calcMap.get(rec) + sharedBonus);
+        }
+      }
+      i = j + 1;
+    }
+  } else {
+    orderedEntries.forEach((item, pos) => {
+      if (!item.hasVal) return;
+      const bonus = (uma[pos] || 0) + (pos === 0 ? oka : 0);
+      calcMap.set(item.record, calcMap.get(item.record) + bonus);
+    });
+  }
+
+  // Rounding zero-sum adjustment (absorb rounding remainder into 1st place when all 4 raw scores sum to 4 * startingPoints)
+  const rawCheck = calculateRawScoreValidation(match);
+  if (rawCheck.isRawValid && orderedEntries.length > 0 && orderedEntries[0].hasVal) {
+    let preBonusSum = 0;
+    orderedEntries.forEach(item => {
+      preBonusSum += (calcMap.get(item.record) || 0);
+    });
+    preBonusSum = Math.round(preBonusSum * 10) / 10;
+    if (Math.abs(preBonusSum) > 0.001) {
+      const topRec = orderedEntries[0].record;
+      calcMap.set(topRec, calcMap.get(topRec) - preBonusSum);
+    }
+  }
+
+  // Tobi bonus (トビ賞)
+  if (rule.tobiEnabled && rule.tobiPoints > 0) {
+    const tobiPts = Number(rule.tobiPoints) || 0;
+    entries.forEach(item => {
+      if (!item.hasVal) return;
+      if (item.record.tobiRole === 'tobi') {
+        calcMap.set(item.record, calcMap.get(item.record) - tobiPts);
+      } else if (item.record.tobiRole === 'tobashi') {
+        calcMap.set(item.record, calcMap.get(item.record) + tobiPts);
+      }
+    });
+  }
+
+  // Yakitori penalty (焼き鳥)
+  if (rule.yakitoriEnabled && rule.yakitoriPoints > 0) {
+    const yakiPts = Number(rule.yakitoriPoints) || 0;
+    const yakiEntries = entries.filter(e => e.hasVal && e.record.isYakitori);
+    const nonYakiEntries = entries.filter(e => e.hasVal && !e.record.isYakitori);
+
+    if (yakiEntries.length > 0 && nonYakiEntries.length > 0) {
+      const totalPool = yakiEntries.length * yakiPts;
+      yakiEntries.forEach(item => {
+        calcMap.set(item.record, calcMap.get(item.record) - yakiPts);
+      });
+
+      if (rule.yakitoriDistribution === 'split') {
+        const share = Math.round((totalPool / nonYakiEntries.length) * 10) / 10;
+        let distributed = 0;
+        nonYakiEntries.forEach((item, idx) => {
+          const add = (idx === 0)
+            ? Math.round((totalPool - share * (nonYakiEntries.length - 1)) * 10) / 10
+            : share;
+          calcMap.set(item.record, calcMap.get(item.record) + add);
+          distributed += add;
+        });
+      } else {
+        // トップ総取り
+        const topRec = orderedEntries[0].record;
+        if (calcMap.get(topRec) !== null) {
+          calcMap.set(topRec, calcMap.get(topRec) + totalPool);
+        }
+      }
+    }
+  }
+
+  // Commit final score to each record
+  entries.forEach(item => {
+    const val = calcMap.get(item.record);
+    if (val === null || val === undefined || isNaN(val)) {
+      item.record.score = '';
+    } else {
+      const rounded = Math.round(val * 10) / 10;
+      item.record.score = rounded.toFixed(1);
+    }
+  });
+}
+
 
 
 
