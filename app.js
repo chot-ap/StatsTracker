@@ -1313,6 +1313,58 @@ function clearDrawerPlayerSelection() {
   renderDrawerPlayerSelector();
 }
 
+function remapSessionMatchPlayers(session, oldPlayerIds, newPlayerIds) {
+  if (!session) return 0;
+  const sessionMatches = state.matches.filter(m => m.sessionId === session.id);
+  if (sessionMatches.length === 0) return 0;
+
+  const oldClean = (oldPlayerIds || []).filter(Boolean);
+  const newClean = (newPlayerIds || []).filter(Boolean);
+  const newSet = new Set(newClean);
+  const oldSet = new Set(oldClean);
+
+  // 差分ベースでマッピング（共通メンバーのスコアは絶対にズラさない）
+  const removedIds = oldClean.filter(id => !newSet.has(id));
+  const addedIds = newClean.filter(id => !oldSet.has(id));
+  if (removedIds.length === 0 || addedIds.length === 0) return 0;
+
+  const replaceMap = new Map();
+  const pairsText = [];
+  const pairCount = Math.min(removedIds.length, addedIds.length);
+  for (let i = 0; i < pairCount; i++) {
+    const oldId = removedIds[i];
+    const newId = addedIds[i];
+    replaceMap.set(oldId, newId);
+    const oldName = state.players.find(p => p.id === oldId)?.name || '不明';
+    const newName = state.players.find(p => p.id === newId)?.name || '不明';
+    pairsText.push(`「${oldName}」→「${newName}」`);
+  }
+
+  if (replaceMap.size === 0) return 0;
+
+  const msg = `すでに記録済みの ${sessionMatches.length} 件の対局データについても、\nメンバー変更（${pairsText.join('、')}）を反映してDBを更新しますか？`;
+  if (!confirm(msg)) {
+    return 0;
+  }
+
+  let updatedMatchCount = 0;
+  sessionMatches.forEach(match => {
+    let changed = false;
+    (match.records || []).forEach(rec => {
+      if (replaceMap.has(rec.playerId)) {
+        rec.playerId = replaceMap.get(rec.playerId);
+        changed = true;
+      }
+    });
+    if (changed) {
+      updatedMatchCount++;
+      syncSingleMatch(match);
+    }
+  });
+
+  return updatedMatchCount;
+}
+
 function applyDrawerPlayerSelection() {
   const session = getCurrentSession();
   if (!session) return;
@@ -1322,18 +1374,27 @@ function applyDrawerPlayerSelection() {
     return;
   }
 
-  session.playerIds = [0, 1, 2, 3].map(i => drawerSelectedPlayerIds[i] || '');
+  const oldPlayerIds = [...(session.playerIds || [])];
+  const newPlayerIds = [0, 1, 2, 3].map(i => drawerSelectedPlayerIds[i] || '');
+  session.playerIds = newPlayerIds;
+
+  const updatedMatches = remapSessionMatchPlayers(session, oldPlayerIds, newPlayerIds);
 
   claimSessionEditorLock(session);
   saveData();
   syncSingleSession(session);
   renderSessionView();
+  renderStatsTable();
   lucide.createIcons();
 
   const drawer = document.getElementById('player-select-drawer');
   if (drawer) drawer.classList.add('hidden');
 
-  showToast('参加プレイヤー（4名）を更新しました', 'success');
+  if (updatedMatches > 0) {
+    showToast(`参加プレイヤーと記録済み${updatedMatches}件のDBデータを更新しました`, 'success');
+  } else {
+    showToast('参加プレイヤー（4名）を更新しました', 'success');
+  }
 }
 
 function togglePlayerSelectSection() {
@@ -1567,16 +1628,18 @@ function createMatchCardElement(match, session) {
   const chipPtsPerUnit = rule.chipPoints ?? 2;
 
   for (let colIdx = 0; colIdx < 4; colIdx++) {
-    const playerId = sessionPlayers[colIdx] || '';
-    const player = state.players.find(p => p.id === playerId);
-    const playerName = player ? player.name : `プレイヤー${colIdx + 1}(未設定)`;
-    const key = playerId || colIdx;
+    const sessionPlayerId = sessionPlayers[colIdx] || '';
 
-    // Find record for this player
-    let record = match.records.find(r => r.playerId === playerId);
+    // Find record for this player (if not found, fall back to colIdx and display that record's actual player so UI always matches DB)
+    let record = match.records.find(r => r.playerId === sessionPlayerId);
     if (!record) {
-      record = match.records[colIdx] || { playerId: playerId, seat: colIdx, score: '', rawScore: '', chips: '', rank: colIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
+      record = match.records[colIdx] || { playerId: sessionPlayerId, seat: colIdx, score: '', rawScore: '', chips: '', rank: colIdx + 1, manualRank: false, isYakitori: false, tobiRole: '' };
     }
+
+    const actualPlayerId = record.playerId || sessionPlayerId;
+    const player = state.players.find(p => p.id === actualPlayerId);
+    const playerName = player ? player.name : `プレイヤー${colIdx + 1}(未設定)`;
+    const key = actualPlayerId || colIdx;
 
     const currentScore = record.score !== null && record.score !== undefined ? record.score : '';
     const currentChips = record.chips !== null && record.chips !== undefined ? record.chips : '';
@@ -3191,11 +3254,17 @@ function handleSaveSession(e) {
     // Update existing
     const session = state.sessions.find(s => s.id === sessionId);
     if (session) {
+      const oldPlayerIds = [...(session.playerIds || [])];
       session.date = date;
       session.location = location;
       session.playerIds = playerIds;
+      const updatedMatches = remapSessionMatchPlayers(session, oldPlayerIds, playerIds);
       savedSession = session;
-      showToast('セッション設定を更新しました', 'success');
+      if (updatedMatches > 0) {
+        showToast(`セッション設定と記録済み${updatedMatches}件のDBデータを更新しました`, 'success');
+      } else {
+        showToast('セッション設定を更新しました', 'success');
+      }
     }
   }
 
