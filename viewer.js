@@ -1327,7 +1327,7 @@ function showToast(message, type = 'info') {
 
 // Global exports for inline HTML handlers
 window.switchViewerTab = switchViewerTab;
-window.onViewerSessionSelect = onViewerSessionSelect;
+window.onViewerSessionChange = onViewerSessionChange;
 window.sortViewerStats = sortViewerStats;
 window.renderViewerStatsTable = renderViewerStatsTable;
 window.toggleViewerStatsLocationDropdown = toggleViewerStatsLocationDropdown;
@@ -1335,7 +1335,7 @@ window.onViewerStatsLocationCheckboxChange = onViewerStatsLocationCheckboxChange
 window.clearViewerStatsLocationFilter = clearViewerStatsLocationFilter;
 window.setViewerStatsDatePreset = setViewerStatsDatePreset;
 window.onViewerStatsDateChange = onViewerStatsDateChange;
-window.refreshViewerData = refreshViewerData;
+window.fetchViewerData = fetchViewerData;
 window.openShareModal = openShareModal;
 window.closeShareModal = closeShareModal;
-window.copyViewerUrl = copyViewerUrl;
+window.copyViewerCurrentUrl = copyViewerCurrentUrl;

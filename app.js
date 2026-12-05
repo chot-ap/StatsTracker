@@ -499,10 +499,12 @@ async function syncSingleMatch(match) {
   markSelfUpdate(match.id);
 
   try {
-    const normalizedRecords = (match.records || []).map(r => ({
+    const normalizedRecords = (match.records || []).map((r, idx) => ({
       ...r,
       score: (r.score !== undefined && r.score !== null && r.score !== '') ? (parseFloat(r.score) || 0) : 0,
-      rank: parseInt(r.manualRank || r.rank, 10) || null
+      rank: parseInt(r.rank, 10) || (idx + 1),
+      _inputMode: match.inputMode || 'direct',
+      _ruleId: match.ruleId || ''
     }));
 
     const payload = {
@@ -715,6 +717,7 @@ async function pullLatestDataFromCloud(isManual = false) {
       // Sort sessions desc
       state.sessions.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
+      const localMatchMap = new Map((state.matches || []).map(lm => [lm.id, lm]));
       state.matches = cloudMatches.map(m => {
         let recs = m.records;
         if (typeof recs === 'string') {
@@ -722,14 +725,22 @@ async function pullLatestDataFromCloud(isManual = false) {
         } else if (!Array.isArray(recs)) {
           recs = [];
         }
+        const localMatch = localMatchMap.get(m.id);
+        const inferredMode = recs[0]?._inputMode
+          || localMatch?.inputMode
+          || (recs.some(r => r.rawScore !== undefined && r.rawScore !== '') ? 'raw' : 'direct');
+        const inferredRuleId = recs[0]?._ruleId || localMatch?.ruleId || '';
+
         return {
           id: m.id,
           sessionId: m.session_id,
           roundNumber: parseInt(m.roundNumber || m.round_number, 10) || 1,
-          records: recs.map(r => ({
+          inputMode: inferredMode,
+          ruleId: inferredRuleId,
+          records: recs.map((r, idx) => ({
             ...r,
             score: (r.score !== undefined && r.score !== null && r.score !== '') ? (parseFloat(r.score) || 0) : 0,
-            rank: parseInt(r.manualRank || r.rank, 10) || null
+            rank: parseInt(r.rank, 10) || (idx + 1)
           })),
           createdAt: m.created_at
         };
@@ -917,11 +928,15 @@ function handleRealtimeChange(payload) {
     }
 
     // INSERT or UPDATE
+    const parsedRecs = Array.isArray(newRec.records) ? newRec.records : (typeof newRec.records === 'string' ? JSON.parse(newRec.records) : []);
+    const existingMatch = state.matches.find(m => m.id === newRec.id);
     const formattedMatch = {
       id: newRec.id,
       sessionId: newRec.session_id,
       roundNumber: newRec.round_number,
-      records: Array.isArray(newRec.records) ? newRec.records : (typeof newRec.records === 'string' ? JSON.parse(newRec.records) : []),
+      inputMode: parsedRecs[0]?._inputMode || existingMatch?.inputMode || (parsedRecs.some(r => r.rawScore !== undefined && r.rawScore !== '') ? 'raw' : 'direct'),
+      ruleId: parsedRecs[0]?._ruleId || existingMatch?.ruleId || '',
+      records: parsedRecs,
       createdAt: newRec.created_at
     };
 
@@ -1842,6 +1857,12 @@ function syncAutoTobiFromRawScore(match, record) {
     record.tobiRole = 'tobi';
   } else if (record.tobiRole === 'tobi') {
     record.tobiRole = '';
+    // Clear orphaned tobashi markers if no player is tobi anymore
+    if (!(match.records || []).some(r => r.tobiRole === 'tobi')) {
+      (match.records || []).forEach(r => {
+        if (r.tobiRole === 'tobashi') r.tobiRole = '';
+      });
+    }
   }
 }
 
